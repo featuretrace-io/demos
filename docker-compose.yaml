@@ -1,0 +1,244 @@
+# Northline Books: a checkout that fans out across catalog, inventory, and
+# payments. FeatureTrace Agent tail-filters the container logs and FeatureTrace
+# keeps what the policy saved.
+#
+#   docker compose up --build
+#
+#   Shop:           http://localhost:8080
+#   FeatureTrace:   http://localhost:3009  (query API: http://localhost:3008/v1/logs)
+#   FeatureTrace Agent:   http://localhost:4318/stats
+#   ClickHouse SQL: http://localhost:8123/play
+
+name: featuretrace-demo
+
+# Containers with this label are tailed by FeatureTrace Agent; everything else is ignored.
+x-traced: &traced
+  labels:
+    - featuretrace.io/enabled=true
+  logging:
+    driver: json-file # FeatureTrace Agent reads Docker's JSON log files
+    options:
+      max-size: 10m
+      max-file: "3"
+  restart: unless-stopped
+
+x-featuretrace-app: &featuretrace-app
+  build:
+    context: ../featuretrace.io
+    dockerfile: app/Dockerfile
+  image: featuretrace/app:demo
+  restart: unless-stopped
+
+x-http-health: &http-health
+  test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+services:
+  # ── Shop (observed) ───────────────────────────────────────────────
+
+  storefront:
+    <<: *traced
+    image: featuretrace-demo/storefront:local
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      orders-api:
+        condition: service_healthy
+      catalog-api:
+        condition: service_healthy
+
+  catalog-api:
+    <<: *traced
+    image: featuretrace-demo/catalog-api:local
+    build:
+      context: ..
+      dockerfile: demo/backend/Dockerfile
+      args:
+        APP: catalog-api
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://demo:demo@postgres:5432/catalog
+    healthcheck: *http-health
+    depends_on:
+      postgres:
+        condition: service_healthy
+      featuretrace-agent:
+        condition: service_started
+
+  orders-api:
+    <<: *traced
+    image: featuretrace-demo/orders-api:local
+    build:
+      context: ..
+      dockerfile: demo/backend/Dockerfile
+      args:
+        APP: orders-api
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://demo:demo@postgres:5432/orders
+      CATALOG_API_URL: http://catalog-api:3000
+      INVENTORY_API_URL: http://inventory-api:3000
+      PAYMENTS_API_URL: http://payments-api:3000
+    healthcheck: *http-health
+    depends_on:
+      postgres:
+        condition: service_healthy
+      catalog-api:
+        condition: service_healthy
+      inventory-api:
+        condition: service_healthy
+      payments-api:
+        condition: service_healthy
+
+  inventory-api:
+    <<: *traced
+    image: featuretrace-demo/inventory-api:local
+    build:
+      context: ..
+      dockerfile: demo/inventory-api/Dockerfile
+    environment:
+      PORT: "3000"
+      CATALOG_API_URL: http://catalog-api:3000
+    healthcheck: *http-health
+    depends_on:
+      catalog-api:
+        condition: service_healthy
+      featuretrace-agent:
+        condition: service_started
+
+  payments-api:
+    <<: *traced
+    image: featuretrace-demo/payments-api:local
+    build:
+      context: ..
+      dockerfile: demo/payments-api/Dockerfile
+    environment:
+      PORT: "3000"
+    healthcheck: *http-health
+    depends_on:
+      featuretrace-agent:
+        condition: service_started
+
+  postgres:
+    <<: *traced
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: demo
+      POSTGRES_PASSWORD: demo
+    volumes:
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      featuretrace-agent:
+        condition: service_started
+
+  # ── FeatureTrace (observer) ───────────────────────────────────────
+  #
+  #   featuretrace-agent ──gRPC──▶ ingest-api ──▶ NATS ──▶ processor ──▶ ClickHouse ◀── query-api ◀── dashboard
+
+  featuretrace-agent:
+    build: ../counternoise.io
+    image: featuretrace-agent:demo
+    restart: unless-stopped
+    ports:
+      - "4317:4317" # OTLP/gRPC in
+      - "4318:4318" # OTLP/HTTP in, plus /stats, /metrics and /health
+    volumes:
+      # Docker's per-container JSON log files (Linux host path).
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - ./feature-trace/featuretrace-agent.yaml:/etc/featuretrace-agent/config.yaml:ro
+    depends_on:
+      - feature-trace-ingest-api
+
+  feature-trace-ingest-api:
+    <<: *featuretrace-app
+    command: ["ingest-api"]
+    environment:
+      GRPC_ADDR: ":50051"
+      NATS_URL: nats://nats:4222
+    depends_on:
+      nats:
+        condition: service_healthy
+
+  feature-trace-processor:
+    <<: *featuretrace-app
+    command: ["processor"]
+    environment:
+      NATS_URL: nats://nats:4222
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DB: featuretrace
+      CLICKHOUSE_USER: default
+    depends_on:
+      nats:
+        condition: service_healthy
+      clickhouse:
+        condition: service_healthy
+
+  feature-trace-query-api:
+    <<: *featuretrace-app
+    command: ["query-api"]
+    ports:
+      - "3008:3008"
+    environment:
+      HTTP_ADDR: ":3008"
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DB: featuretrace
+      CLICKHOUSE_USER: default
+    depends_on:
+      clickhouse:
+        condition: service_healthy
+
+  feature-trace-dashboard:
+    build: ../featuretrace.io/app/web/dashboard
+    image: featuretrace/dashboard:demo
+    restart: unless-stopped
+    ports:
+      - "3009:80"
+    environment:
+      QUERY_API_URL: http://feature-trace-query-api:3008
+    depends_on:
+      - feature-trace-query-api
+
+  nats:
+    image: nats:2.10-alpine
+    command: ["--jetstream", "--store_dir", "/data", "-m", "8222"]
+    volumes:
+      - nats-data:/data
+    healthcheck:
+      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.3
+    ports:
+      - "8123:8123" # HTTP + SQL playground at /play
+    environment:
+      CLICKHOUSE_DB: featuretrace
+      CLICKHOUSE_USER: default
+      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+    ulimits:
+      nofile:
+        soft: 262144
+        hard: 262144
+    healthcheck:
+      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  postgres-data:
+  nats-data:
+  clickhouse-data:

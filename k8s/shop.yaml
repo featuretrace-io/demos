@@ -1,0 +1,296 @@
+# Shop services. Pods annotated featuretrace.io/enabled=true are tailed.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: catalog-api
+  namespace: featuretrace-demo
+  labels:
+    app: catalog-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: catalog-api
+  template:
+    metadata:
+      labels:
+        app: catalog-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432; do sleep 1; done"]
+      containers:
+        - name: catalog-api
+          image: featuretrace-demo/catalog-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: DATABASE_URL
+              value: postgres://demo:demo@postgres:5432/catalog
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: catalog-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-api
+  namespace: featuretrace-demo
+  labels:
+    app: payments-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: payments-api
+  template:
+    metadata:
+      labels:
+        app: payments-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      containers:
+        - name: payments-api
+          image: featuretrace-demo/payments-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: payments-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api
+  namespace: featuretrace-demo
+  labels:
+    app: inventory-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inventory-api
+  template:
+    metadata:
+      labels:
+        app: inventory-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait-for-catalog
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z catalog-api 3000; do sleep 1; done"]
+      containers:
+        - name: inventory-api
+          image: featuretrace-demo/inventory-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: CATALOG_API_URL
+              value: http://catalog-api:3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            # Startup loads the catalog, which can take a few seconds.
+            failureThreshold: 12
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: inventory-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: featuretrace-demo
+  labels:
+    app: orders-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders-api
+  template:
+    metadata:
+      labels:
+        app: orders-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait-for-deps
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - until nc -z postgres 5432 && nc -z catalog-api 3000 && nc -z inventory-api 3000 && nc -z payments-api 3000; do sleep 1; done
+      containers:
+        - name: orders-api
+          image: featuretrace-demo/orders-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          env:
+            - name: PORT
+              value: "3000"
+            - name: DATABASE_URL
+              value: postgres://demo:demo@postgres:5432/orders
+            - name: CATALOG_API_URL
+              value: http://catalog-api:3000
+            - name: INVENTORY_API_URL
+              value: http://inventory-api:3000
+            - name: PAYMENTS_API_URL
+              value: http://payments-api:3000
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: orders-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: storefront
+  namespace: featuretrace-demo
+  labels:
+    app: storefront
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: storefront
+  template:
+    metadata:
+      labels:
+        app: storefront
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait-for-apis
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z orders-api 3000 && nc -z catalog-api 3000; do sleep 1; done"]
+      containers:
+        - name: storefront
+          image: featuretrace-demo/storefront:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: storefront
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: storefront
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

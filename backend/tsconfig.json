@@ -1,0 +1,30 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "ES2022",
+    "declaration": false,
+    "removeComments": true,
+    "emitDecoratorMetadata": true,
+    "experimentalDecorators": true,
+    "allowSyntheticDefaultImports": true,
+    "esModuleInterop": true,
+    "sourceMap": true,
+    "outDir": "./dist",
+    "baseUrl": "./",
+    "skipLibCheck": true,
+    "strictNullChecks": true,
+    "noImplicitAny": true,
+    "paths": {
+      "@featuretrace.io/sdk": ["../../featuretrace.io-SDKs/js/src"],
+      "@featuretrace.io/sdk/*": ["../../featuretrace.io-SDKs/js/src/*"],
+      "@nestjs/common": ["node_modules/@nestjs/common"],
+      "@nestjs/common/*": ["node_modules/@nestjs/common/*"],
+      "@nestjs/core": ["node_modules/@nestjs/core"],
+      "@nestjs/core/*": ["node_modules/@nestjs/core/*"],
+      "rxjs": ["node_modules/rxjs"],
+      "rxjs/*": ["node_modules/rxjs/*"],
+      "express": ["node_modules/@types/express"]
+    }
+  },
+  "exclude": ["node_modules", "dist"]
+}

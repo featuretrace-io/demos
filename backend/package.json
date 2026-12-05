@@ -1,0 +1,29 @@
+{
+  "name": "featuretrace-demo-backend",
+  "private": true,
+  "description": "NestJS services for the Northline Books demo (catalog-api, orders-api)",
+  "scripts": {
+    "build": "nest build catalog-api && nest build orders-api",
+    "start:catalog-api": "nest start catalog-api --watch",
+    "start:orders-api": "nest start orders-api --watch"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.2.7",
+    "@nestjs/core": "^11.2.7",
+    "@nestjs/platform-express": "^11.2.7",
+    "@nestjs/typeorm": "^11.0.3",
+    "pg": "^8.16.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "typeorm": "^0.3.27"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "^11.0.10",
+    "@nestjs/schematics": "^11.0.5",
+    "@types/express": "^5.0.3",
+    "@types/multer": "^2.0.0",
+    "@types/node": "^22.18.0",
+    "ts-loader": "^9.5.2",
+    "typescript": "~5.9.3"
+  }
+}

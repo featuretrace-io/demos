@@ -1,0 +1,30 @@
+# FeatureTrace Agent config for the demo (mounted into the featuretrace-agent container).
+# Container logs in, FeatureTrace out.
+#
+# Browsing is most of the traffic and is sampled. Checkout is the feature the
+# shop sells, so every one of its requests is kept. Errors and slow requests
+# are kept whatever the feature, which is what makes a payment outage or a
+# slow search show up while the catalog noise does not.
+
+docker:
+  enabled: true # tails every container labelled featuretrace.io/enabled=true
+  scan_interval: 2s
+
+featuretrace:
+  endpoint: feature-trace-ingest-api:50051
+
+decision_wait: 30s
+
+policies:
+  - name: errors
+    type: error
+  - name: slow
+    type: latency
+    threshold: 1s
+  - name: checkout
+    type: attribute
+    key: featuretrace.feature
+    values: ["checkout"]
+  - name: rest
+    type: sample
+    rate: 0.05

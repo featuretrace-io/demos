@@ -1,0 +1,69 @@
+# Serves the React build and proxies /api/* to the shop.
+# API requests are logged as JSON lines the FeatureTrace agent can parse,
+# carrying the trace id and feature the caller sent.
+# ${NGINX_LOCAL_RESOLVERS} is filled in by the nginx image at startup.
+
+map $status $ft_level {
+  ~^5     error;
+  ~^4     warn;
+  default info;
+}
+
+# No timestamp field: $time_iso8601 only has second precision, so the agent
+# falls back to the runtime's nanosecond log timestamp instead.
+log_format featuretrace escape=json
+  '{"level":"$ft_level","service":"storefront",'
+  '"message":"$request_method $request_uri $status",'
+  '"trace_id":"$http_x_trace_id","feature":"$http_x_feature",'
+  '"status":"$status","request_time":"$request_time","upstream":"$upstream_addr"}';
+
+server {
+  listen 80;
+  root /usr/share/nginx/html;
+
+  client_max_body_size 1m;
+
+  # Re-resolve service names so a restarted backend is picked up.
+  resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+
+  access_log off;
+
+  location /api/books {
+    access_log /dev/stdout featuretrace;
+    set $upstream http://catalog-api:3000;
+    rewrite ^/api/(.*)$ /$1 break;
+    proxy_pass $upstream;
+  }
+
+  location /api/orders {
+    access_log /dev/stdout featuretrace;
+    set $upstream http://orders-api:3000;
+    rewrite ^/api/(.*)$ /$1 break;
+    proxy_pass $upstream;
+  }
+
+  location /api/chaos/payments {
+    access_log /dev/stdout featuretrace;
+    set $upstream http://payments-api:3000;
+    rewrite ^/api/chaos/payments/?$ /chaos break;
+    proxy_pass $upstream;
+  }
+
+  location /api/chaos/inventory {
+    access_log /dev/stdout featuretrace;
+    set $upstream http://inventory-api:3000;
+    rewrite ^/api/chaos/inventory/?$ /chaos break;
+    proxy_pass $upstream;
+  }
+
+  location /api/chaos/catalog {
+    access_log /dev/stdout featuretrace;
+    set $upstream http://catalog-api:3000;
+    rewrite ^/api/chaos/catalog/?$ /chaos break;
+    proxy_pass $upstream;
+  }
+
+  location / {
+    try_files $uri /index.html;
+  }
+}

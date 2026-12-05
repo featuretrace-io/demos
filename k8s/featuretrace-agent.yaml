@@ -1,0 +1,150 @@
+# FeatureTrace Agent as a DaemonSet: one process per node tails that node's pod logs
+# and judges each trace it saw whole. A single-node cluster is the honest demo.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: featuretrace-agent
+  namespace: featuretrace-demo
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: featuretrace-demo-featuretrace-agent
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: featuretrace-demo-featuretrace-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: featuretrace-demo-featuretrace-agent
+subjects:
+  - kind: ServiceAccount
+    name: featuretrace-agent
+    namespace: featuretrace-demo
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: featuretrace-agent
+  namespace: featuretrace-demo
+data:
+  config.yaml: |
+    listen: ":4318"
+    grpc_listen: ":4317"
+
+    kubernetes:
+      enabled: true
+      select: annotated
+      namespaces:
+        - featuretrace-demo
+      exclude_namespaces:
+        - kube-system
+      scan_interval: 2s
+
+    featuretrace:
+      endpoint: feature-trace-ingest-api:50051
+
+    decision_wait: 30s
+    finish_grace: 1s
+
+    policies:
+      - name: errors
+        type: error
+      - name: slow
+        type: latency
+        threshold: 1s
+      - name: checkout
+        type: attribute
+        key: featuretrace.feature
+        values: ["checkout"]
+      - name: rest
+        type: sample
+        rate: 0.05
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: featuretrace-agent
+  namespace: featuretrace-demo
+  labels:
+    app: featuretrace-agent
+spec:
+  selector:
+    matchLabels:
+      app: featuretrace-agent
+  template:
+    metadata:
+      labels:
+        app: featuretrace-agent
+    spec:
+      serviceAccountName: featuretrace-agent
+      terminationGracePeriodSeconds: 30
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+        - key: node-role.kubernetes.io/master
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: featuretrace-agent
+          image: featuretrace-agent:demo
+          imagePullPolicy: IfNotPresent
+          args: ["/etc/featuretrace-agent/config.yaml"]
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+          ports:
+            - name: otlp-grpc
+              containerPort: 4317
+            - name: otlp-http
+              containerPort: 4318
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: otlp-http
+          volumeMounts:
+            - name: config
+              mountPath: /etc/featuretrace-agent
+              readOnly: true
+            - name: pod-logs
+              mountPath: /var/log/pods
+              readOnly: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+      volumes:
+        - name: config
+          configMap:
+            name: featuretrace-agent
+        - name: pod-logs
+          hostPath:
+            path: /var/log/pods
+            type: DirectoryOrCreate
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: featuretrace-agent
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: featuretrace-agent
+  ports:
+    - name: otlp-grpc
+      port: 4317
+      targetPort: otlp-grpc
+    - name: otlp-http
+      port: 4318
+      targetPort: otlp-http

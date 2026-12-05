@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json.schemastore.org/nest-cli",
+  "collection": "@nestjs/schematics",
+  "monorepo": true,
+  "root": "apps/catalog-api",
+  "sourceRoot": "apps/catalog-api/src",
+  "compilerOptions": {
+    "webpack": true,
+    "webpackConfigPath": "webpack.config.js",
+    "tsConfigPath": "apps/catalog-api/tsconfig.app.json"
+  },
+  "projects": {
+    "catalog-api": {
+      "type": "application",
+      "root": "apps/catalog-api",
+      "entryFile": "main",
+      "sourceRoot": "apps/catalog-api/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/catalog-api/tsconfig.app.json",
+        "webpackConfigPath": "webpack.config.js"
+      }
+    },
+    "orders-api": {
+      "type": "application",
+      "root": "apps/orders-api",
+      "entryFile": "main",
+      "sourceRoot": "apps/orders-api/src",
+      "compilerOptions": {
+        "tsConfigPath": "apps/orders-api/tsconfig.app.json",
+        "webpackConfigPath": "webpack.config.js"
+      }
+    }
+  }
+}

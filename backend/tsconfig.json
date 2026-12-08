@@ -15,8 +15,8 @@
     "strictNullChecks": true,
     "noImplicitAny": true,
     "paths": {
-      "@featuretrace.io/sdk": ["../../featuretrace.io-SDKs/js/src"],
-      "@featuretrace.io/sdk/*": ["../../featuretrace.io-SDKs/js/src/*"],
+      "@featuretrace.io/sdk": ["../../sdk-nodejs/src"],
+      "@featuretrace.io/sdk/*": ["../../sdk-nodejs/src/*"],
       "@nestjs/common": ["node_modules/@nestjs/common"],
       "@nestjs/common/*": ["node_modules/@nestjs/common/*"],
       "@nestjs/core": ["node_modules/@nestjs/core"],

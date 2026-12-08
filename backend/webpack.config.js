@@ -1,7 +1,7 @@
 const path = require('path');
 
 // The SDK lives outside this package, so Node's normal lookup never reaches
-// demo/backend/node_modules. Always search there first.
+// feature-trace-demo/backend/node_modules. Always search there first.
 module.exports = (options) => {
   const backendModules = path.resolve(__dirname, 'node_modules');
   const modules = options.resolve?.modules ?? ['node_modules'];

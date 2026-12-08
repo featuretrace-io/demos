@@ -55,7 +55,7 @@ services:
     image: featuretrace-demo/catalog-api:local
     build:
       context: ..
-      dockerfile: demo/backend/Dockerfile
+      dockerfile: feature-trace-demo/backend/Dockerfile
       args:
         APP: catalog-api
     environment:
@@ -73,7 +73,7 @@ services:
     image: featuretrace-demo/orders-api:local
     build:
       context: ..
-      dockerfile: demo/backend/Dockerfile
+      dockerfile: feature-trace-demo/backend/Dockerfile
       args:
         APP: orders-api
     environment:
@@ -98,7 +98,7 @@ services:
     image: featuretrace-demo/inventory-api:local
     build:
       context: ..
-      dockerfile: demo/inventory-api/Dockerfile
+      dockerfile: feature-trace-demo/inventory-api/Dockerfile
     environment:
       PORT: "3000"
       CATALOG_API_URL: http://catalog-api:3000
@@ -114,7 +114,7 @@ services:
     image: featuretrace-demo/payments-api:local
     build:
       context: ..
-      dockerfile: demo/payments-api/Dockerfile
+      dockerfile: feature-trace-demo/payments-api/Dockerfile
     environment:
       PORT: "3000"
     healthcheck: *http-health
@@ -145,7 +145,7 @@ services:
   #   featuretrace-agent ──gRPC──▶ ingest-api ──▶ NATS ──▶ processor ──▶ ClickHouse ◀── query-api ◀── dashboard
 
   featuretrace-agent:
-    build: ../counternoise.io
+    build: ../feature-trace-agent
     image: featuretrace-agent:demo
     restart: unless-stopped
     ports:

@@ -26,12 +26,12 @@ A kept trace is kept whole, so one checkout shows the storefront, orders, catalo
 
 ## Run it with Docker Compose
 
-Needs Docker with Compose v2. FeatureTrace Agent is built from `../counternoise.io` and FeatureTrace from `../featuretrace.io`.
+Needs Docker with Compose v2. FeatureTrace Agent is built from `../feature-trace-agent` and FeatureTrace from `../featuretrace.io`. The shop images compile against `../sdk-go` and `../sdk-nodejs`.
 
 If this directory was used for the previous demo, wipe the old Postgres volume and the old containers first so the `catalog` and `orders` databases are created: `docker compose down -v --remove-orphans`.
 
 ```bash
-cd demo
+cd feature-trace-demo
 docker compose up --build -d
 ```
 
@@ -54,13 +54,13 @@ Same images, same policy. FeatureTrace Agent is a DaemonSet: it tails `/var/log/
 A trace is judged by the FeatureTrace Agent that saw it. On one node that is the whole shop. That is the setup this demo is for (kind, k3d, minikube).
 
 ```bash
-cd demo
+cd feature-trace-demo
 ./k8s/up.sh                  # builds the images, loads them into kind, applies k8s/
 LOAD_IMAGES=minikube ./k8s/up.sh
 ./k8s/port-forward.sh        # localhost:8080, :3009, :4318, :3008, :8123
 ```
 
-`kubectl apply -k demo/k8s` applies the manifests once the images are on the nodes. Data volumes are emptyDirs: a deleted pod starts empty.
+`kubectl apply -k feature-trace-demo/k8s` applies the manifests once the images are on the nodes. Data volumes are emptyDirs: a deleted pod starts empty.
 
 ## Walk through it
 
@@ -109,7 +109,7 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 ## How the shop is wired
 
 - **Opt-in.** Compose labels traced services `featuretrace.io/enabled=true` (`x-traced` in `docker-compose.yaml`) and gives them the `json-file` log driver. Kubernetes sets the same opt-in as a pod annotation. FeatureTrace Agent and FeatureTrace are not opted in.
-- **JSON logs.** The Nest services use `@featuretrace.io/sdk`. The Go services use `featuretrace.io-SDKs/go`. nginx logs API calls the same way (`frontend/nginx.conf.template`). PostgreSQL stays plain text; FeatureTrace Agent still collects it and samples it with everything else.
+- **JSON logs.** The Nest services use `@featuretrace.io/sdk`. The Go services use `sdk-go`. nginx logs API calls the same way (`frontend/nginx.conf.template`). PostgreSQL stays plain text; FeatureTrace Agent still collects it and samples it with everything else.
 - **One trace per request.** The browser and the load script send `x-trace-id` and `x-feature`. Each service joins that trace and forwards both headers. A feature named by the caller wins, so a checkout stays `checkout` on catalog, inventory, and payments instead of being renamed to the route's own feature.
 - **Chaos is process-wide.** `POST /api/chaos/payments`, `/api/chaos/inventory`, and `/api/chaos/catalog` with `{"mode":"off"}` or a fault mode (`outage`, `decline`, `slow`, `contention`). A slow fault logs a line, waits, then finishes, so the trace has a start and an end more than a second apart. The latency rule reads that span of time.
 

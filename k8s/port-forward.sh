@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Forward the demo ports to the same localhost URLs as docker compose.
+# Forward the shop and the agent's stats to the same localhost URLs as docker
+# compose. FeatureTrace's own ports: featuretrace.io/deploy/k8s/port-forward.sh.
 set -euo pipefail
 
 ns=featuretrace-demo
@@ -18,14 +19,9 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 forward svc/storefront 8080:80
-forward svc/feature-trace-dashboard 3009:80
 forward svc/featuretrace-agent 4318:4318
-forward svc/feature-trace-query-api 3008:3008
-forward svc/clickhouse 8123:8123
 
 echo "shop          http://localhost:8080"
-echo "FeatureTrace  http://localhost:3009"
 echo "stats         http://localhost:4318/stats"
-echo "ClickHouse    http://localhost:8123/play"
 echo "Ctrl-C stops the forwards."
 wait

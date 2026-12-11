@@ -10,8 +10,8 @@ docker:
   enabled: true # tails every container labelled featuretrace.io/enabled=true
   scan_interval: 2s
 
-featuretrace:
-  endpoint: feature-trace-ingest-api:50051
+# featuretrace.endpoint and api_key come from .env through docker-compose.yaml
+# (FEATURETRACE_AGENT_ENDPOINT, FEATURETRACE_AGENT_API_KEY).
 
 decision_wait: 30s
 

@@ -47,8 +47,8 @@ data:
         - kube-system
       scan_interval: 2s
 
-    featuretrace:
-      endpoint: feature-trace-ingest-api:50051
+    # featuretrace.endpoint and api_key come from the Secret
+    # featuretrace-agent, which k8s/up.sh makes from .env.
 
     decision_wait: 30s
     finish_grace: 1s
@@ -102,6 +102,17 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: spec.nodeName
+            # The tenant's ingest address and API key (Secret featuretrace-agent).
+            - name: FEATURETRACE_AGENT_ENDPOINT
+              valueFrom:
+                secretKeyRef:
+                  name: featuretrace-agent
+                  key: endpoint
+            - name: FEATURETRACE_AGENT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: featuretrace-agent
+                  key: api-key
           ports:
             - name: otlp-grpc
               containerPort: 4317

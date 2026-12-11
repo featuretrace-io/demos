@@ -1,13 +1,14 @@
 # Northline Books: a checkout that fans out across catalog, inventory, and
-# payments. FeatureTrace Agent tail-filters the container logs and FeatureTrace
-# keeps what the policy saved.
+# payments. This file runs only the shop and the FeatureTrace Agent beside it,
+# as a customer would: the agent tail-filters the shop's container logs and
+# sends what the policy keeps to a FeatureTrace tenant, with that tenant's
+# ingest API key.
 #
+#   cp .env.example .env        # your tenant and API key (or scripts/local-env.sh)
 #   docker compose up --build
 #
-#   Shop:           http://localhost:8080
-#   FeatureTrace:   http://localhost:3009  (query API: http://localhost:3008/v1/logs)
+#   Shop:                 http://localhost:8080 (DEMO_SHOP_PORT)
 #   FeatureTrace Agent:   http://localhost:4318/stats
-#   ClickHouse SQL: http://localhost:8123/play
 
 name: featuretrace-demo
 
@@ -20,13 +21,6 @@ x-traced: &traced
     options:
       max-size: 10m
       max-file: "3"
-  restart: unless-stopped
-
-x-featuretrace-app: &featuretrace-app
-  build:
-    context: ../featuretrace.io
-    dockerfile: app/Dockerfile
-  image: featuretrace/app:demo
   restart: unless-stopped
 
 x-http-health: &http-health
@@ -43,7 +37,7 @@ services:
     image: featuretrace-demo/storefront:local
     build: ./frontend
     ports:
-      - "8080:80"
+      - "${DEMO_SHOP_PORT:-8080}:80"
     depends_on:
       orders-api:
         condition: service_healthy
@@ -140,9 +134,9 @@ services:
       featuretrace-agent:
         condition: service_started
 
-  # ── FeatureTrace (observer) ───────────────────────────────────────
+  # ── FeatureTrace Agent (observer, next to the shop) ─────────────
   #
-  #   featuretrace-agent ──gRPC──▶ ingest-api ──▶ NATS ──▶ processor ──▶ ClickHouse ◀── query-api ◀── dashboard
+  #   container logs ──▶ featuretrace-agent ──gRPC + API key──▶ <tenant>.ingest.<domain>
 
   featuretrace-agent:
     build: ../feature-trace-agent
@@ -151,94 +145,19 @@ services:
     ports:
       - "4317:4317" # OTLP/gRPC in
       - "4318:4318" # OTLP/HTTP in, plus /stats, /metrics and /health
+    environment:
+      # The tenant's ingest address and API key, from .env (see .env.example).
+      # TLS on port 443; plain h2c on any other port (a local stack).
+      FEATURETRACE_AGENT_ENDPOINT: ${FEATURETRACE_ENDPOINT:-${FEATURETRACE_TENANT:?set FEATURETRACE_TENANT in .env (see .env.example)}.ingest.featuretrace.io:443}
+      FEATURETRACE_AGENT_API_KEY: ${FEATURETRACE_API_KEY:?set FEATURETRACE_API_KEY in .env (see .env.example)}
+    extra_hosts:
+      # A local FeatureTrace (make dev in featuretrace.io): <tenant>.ingest.localhost
+      # is Traefik on this machine. Unused when the endpoint is elsewhere.
+      - "${FEATURETRACE_TENANT}.ingest.localhost:host-gateway"
     volumes:
       # Docker's per-container JSON log files (Linux host path).
       - /var/lib/docker/containers:/var/lib/docker/containers:ro
       - ./feature-trace/featuretrace-agent.yaml:/etc/featuretrace-agent/config.yaml:ro
-    depends_on:
-      - feature-trace-ingest-api
-
-  feature-trace-ingest-api:
-    <<: *featuretrace-app
-    command: ["ingest-api"]
-    environment:
-      GRPC_ADDR: ":50051"
-      NATS_URL: nats://nats:4222
-    depends_on:
-      nats:
-        condition: service_healthy
-
-  feature-trace-processor:
-    <<: *featuretrace-app
-    command: ["processor"]
-    environment:
-      NATS_URL: nats://nats:4222
-      CLICKHOUSE_ADDR: clickhouse:9000
-      CLICKHOUSE_DB: featuretrace
-      CLICKHOUSE_USER: default
-    depends_on:
-      nats:
-        condition: service_healthy
-      clickhouse:
-        condition: service_healthy
-
-  feature-trace-query-api:
-    <<: *featuretrace-app
-    command: ["query-api"]
-    ports:
-      - "3008:3008"
-    environment:
-      HTTP_ADDR: ":3008"
-      CLICKHOUSE_ADDR: clickhouse:9000
-      CLICKHOUSE_DB: featuretrace
-      CLICKHOUSE_USER: default
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-
-  feature-trace-dashboard:
-    build: ../featuretrace.io/app/web/dashboard
-    image: featuretrace/dashboard:demo
-    restart: unless-stopped
-    ports:
-      - "3009:80"
-    environment:
-      QUERY_API_URL: http://feature-trace-query-api:3008
-    depends_on:
-      - feature-trace-query-api
-
-  nats:
-    image: nats:2.10-alpine
-    command: ["--jetstream", "--store_dir", "/data", "-m", "8222"]
-    volumes:
-      - nats-data:/data
-    healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8222/healthz"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
-
-  clickhouse:
-    image: clickhouse/clickhouse-server:24.3
-    ports:
-      - "8123:8123" # HTTP + SQL playground at /play
-    environment:
-      CLICKHOUSE_DB: featuretrace
-      CLICKHOUSE_USER: default
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
-    volumes:
-      - clickhouse-data:/var/lib/clickhouse
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
-    healthcheck:
-      test: ["CMD", "clickhouse-client", "--query", "SELECT 1"]
-      interval: 3s
-      timeout: 3s
-      retries: 30
 
 volumes:
   postgres-data:
-  nats-data:
-  clickhouse-data:

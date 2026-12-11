@@ -1,0 +1,3 @@
+# Tenant and API key of the demo agent (see .env.example).
+.env
+__pycache__/

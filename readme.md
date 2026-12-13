@@ -8,8 +8,11 @@ browser ─▶ storefront (nginx) ─▶ orders-api ─▶ catalog-api ─▶ po
                                       ├─▶ inventory-api   (reserve, in memory)
                                       └─▶ payments-api    (charge, in memory)
 
-container or pod logs ─▶ featuretrace-agent ─gRPC + API key─▶ <tenant>.ingest.featuretrace.io ─▶ FeatureTrace
+container or pod logs ─┐
+OTLP spans (:4318) ────┴▶ featuretrace-agent ─gRPC + API key─▶ <tenant>.ingest.featuretrace.io ─▶ FeatureTrace
 ```
+
+Every service writes its logs to stdout and sends its spans to the agent over OTLP/HTTP (`OTEL_EXPORTER_OTLP_ENDPOINT`): one server span per request, and a client span per call it makes, with the W3C `traceparent` header between services. The agent judges a trace's spans and logs together, so a kept checkout arrives as one span tree, orders-api down to payments-api, with every service's log lines in place (the storefront, nginx, sends log lines only).
 
 This repository holds only what is observed (the shop and its Postgres) and the agent next to it. FeatureTrace itself runs elsewhere: the hosted service, or a local copy from the `featuretrace.io` repository.
 
@@ -29,7 +32,7 @@ cp .env.example .env    # then fill in FEATURETRACE_TENANT and FEATURETRACE_API_
 
 `.env` is git-ignored. Both Docker Compose and `k8s/up.sh` read it. A key only works at its own tenant's address: sent to another tenant's host it is refused.
 
-**A local FeatureTrace.** In `../featuretrace.io`, run `make secrets` once, then `make dev` and `make seed`. That makes tenant `northline` with a demo key. Then, here, `scripts/local-env.sh` writes `.env` for it: tenant `northline`, the demo key, and endpoint `northline.ingest.localhost:<FT_HTTP_PORT>`. The agent reaches it through Traefik on this machine, and the dashboard is http://localhost:3009. When FeatureTrace runs on port 8080 (rootless podman), the script moves the shop to 8081 (`DEMO_SHOP_PORT`); point the load scripts at it with `BASE=http://localhost:8081`.
+**A local FeatureTrace.** In `../featuretrace.io`, run `make secrets` once, then `make dev` and `make seed`. That makes tenant `northline` with a demo key. Then, here, `scripts/local-env.sh` writes `.env` for it: tenant `northline`, the demo key, and endpoint `northline.ingest.localhost:<FT_HTTP_PORT>`. The agent reaches it through Traefik on this machine. The dashboard is http://dashboard.localhost/northline/ (add `:8080` under rootless podman): invite yourself from the tenant's Members tab in the super admin, accept the mail in Mailpit (http://mail.localhost), and sign in. When FeatureTrace runs on port 8080 (rootless podman), the script moves the shop to 8081 (`DEMO_SHOP_PORT`); point the load scripts at it with `BASE=http://localhost:8081`.
 
 What the policy keeps (`feature-trace/featuretrace-agent.yaml`, and the same rules in `k8s/featuretrace-agent.yaml`):
 
@@ -85,9 +88,9 @@ FEATURETRACE_ENDPOINT=ingest-api.featuretrace.svc.cluster.local:50051 ./k8s/up.s
 
 ## Walk through it
 
-Keep the shop (http://localhost:8080) and your FeatureTrace dashboard (http://localhost:3009 for a local FeatureTrace) side by side. *Live* is on by default.
+Keep the shop (http://localhost:8080) and your FeatureTrace dashboard (`https://dashboard.featuretrace.io/<tenant>/`, or http://dashboard.localhost/northline/ for a local FeatureTrace) side by side. *Live* is on by default.
 
-1. **Place an order.** Pick a book and check out. The dashboard shows that one request across storefront, orders-api, catalog-api, inventory-api, and payments-api. Click *View trace* in the shop, or open `?trace_id=…`.
+1. **Place an order.** Pick a book and check out. The dashboard shows that one request across storefront, orders-api, catalog-api, inventory-api, and payments-api: a waterfall of real spans (orders-api's request, its calls to catalog, inventory and payments, and each service's own span under its call), with the log lines of each. Click *View trace* in the shop, or open `?trace_id=…`.
 2. **The feature.** Filter on `checkout`. Successful checkouts are kept because of the feature, not because they failed.
 3. **Break the acquirer.** Choose *Payment processor down* and place another order. The shop returns 500. Filter the dashboard on the error level: payments-api logs the outage, orders-api logs the failed charge, and the trace stops after the release of the reserved stock.
 4. **A failure that is not a 500.** *Cards declining* returns 402. The trace is still kept, because the SDK marks it failed.

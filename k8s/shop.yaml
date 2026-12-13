@@ -32,6 +32,9 @@ spec:
           env:
             - name: PORT
               value: "3000"
+            # Spans to the agent on this node (the Service routes node-local).
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://featuretrace-agent:4318
             - name: DATABASE_URL
               value: postgres://demo:demo@postgres:5432/catalog
           readinessProbe:
@@ -87,6 +90,9 @@ spec:
           env:
             - name: PORT
               value: "3000"
+            # Spans to the agent on this node (the Service routes node-local).
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://featuretrace-agent:4318
           readinessProbe:
             httpGet:
               path: /health
@@ -144,6 +150,9 @@ spec:
           env:
             - name: PORT
               value: "3000"
+            # Spans to the agent on this node (the Service routes node-local).
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://featuretrace-agent:4318
             - name: CATALOG_API_URL
               value: http://catalog-api:3000
           readinessProbe:
@@ -209,6 +218,9 @@ spec:
           env:
             - name: PORT
               value: "3000"
+            # Spans to the agent on this node (the Service routes node-local).
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://featuretrace-agent:4318
             - name: DATABASE_URL
               value: postgres://demo:demo@postgres:5432/orders
             - name: CATALOG_API_URL

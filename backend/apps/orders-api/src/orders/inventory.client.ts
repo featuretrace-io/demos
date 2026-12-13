@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { propagationHeaders } from '@featuretrace.io/sdk';
+import { tracedFetch } from '@featuretrace.io/sdk';
 import { downstream, readBody } from './catalog.client';
 
 export interface Reservation {
@@ -8,7 +8,7 @@ export interface Reservation {
   qty: number;
 }
 
-/** Reserves and releases stock on inventory-api, on the caller's trace. */
+/** Reserves and releases stock on inventory-api, on the caller's trace, as a client span. */
 @Injectable()
 export class InventoryClient {
   private readonly logger = new Logger(InventoryClient.name);
@@ -32,11 +32,10 @@ export class InventoryClient {
   }
 
   private async post(path: string, payload: unknown): Promise<unknown> {
-    const headers = propagationHeaders();
-    headers['content-type'] = 'application/json';
+    const headers = { 'content-type': 'application/json' };
     let res: Response;
     try {
-      res = await fetch(`${this.baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify(payload) });
+      res = await tracedFetch(`${this.baseUrl}${path}`, { method: 'POST', headers, body: JSON.stringify(payload) });
     } catch (err) {
       this.logger.error({ message: 'inventory-api unreachable', error: String(err) });
       throw downstream(502, 'inventory service unavailable');

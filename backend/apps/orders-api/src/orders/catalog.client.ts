@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { propagationHeaders } from '@featuretrace.io/sdk';
+import { tracedFetch } from '@featuretrace.io/sdk';
 
 export interface BookQuote {
   sku: string;
@@ -8,7 +8,7 @@ export interface BookQuote {
   priceCents: number;
 }
 
-/** Reads a price from catalog-api on the caller's trace. */
+/** Reads a price from catalog-api on the caller's trace, as a client span. */
 @Injectable()
 export class CatalogClient {
   private readonly logger = new Logger(CatalogClient.name);
@@ -27,7 +27,7 @@ export class CatalogClient {
   private async get(path: string): Promise<unknown> {
     let res: Response;
     try {
-      res = await fetch(`${this.baseUrl}${path}`, { headers: propagationHeaders() });
+      res = await tracedFetch(`${this.baseUrl}${path}`);
     } catch (err) {
       this.logger.error({ message: 'catalog-api unreachable', error: String(err) });
       throw downstream(502, 'catalog service unavailable');

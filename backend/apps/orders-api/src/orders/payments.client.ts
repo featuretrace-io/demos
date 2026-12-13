@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { propagationHeaders } from '@featuretrace.io/sdk';
+import { tracedFetch } from '@featuretrace.io/sdk';
 import { downstream, readBody } from './catalog.client';
 
 export interface Charge {
@@ -8,7 +8,7 @@ export interface Charge {
   status: string;
 }
 
-/** Charges a card on payments-api, on the caller's trace. */
+/** Charges a card on payments-api, on the caller's trace, as a client span. */
 @Injectable()
 export class PaymentsClient {
   private readonly logger = new Logger(PaymentsClient.name);
@@ -16,11 +16,10 @@ export class PaymentsClient {
 
   async charge(amountCents: number, orderRef: string): Promise<Charge> {
     this.logger.log({ message: 'charging card', amount_cents: amountCents, order_ref: orderRef });
-    const headers = propagationHeaders();
-    headers['content-type'] = 'application/json';
+    const headers = { 'content-type': 'application/json' };
     let res: Response;
     try {
-      res = await fetch(`${this.baseUrl}/charges`, {
+      res = await tracedFetch(`${this.baseUrl}/charges`, {
         method: 'POST',
         headers,
         body: JSON.stringify({ amount_cents: amountCents, order_ref: orderRef }),

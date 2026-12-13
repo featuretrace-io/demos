@@ -1,8 +1,8 @@
 # Northline Books: a checkout that fans out across catalog, inventory, and
 # payments. This file runs only the shop and the FeatureTrace Agent beside it,
 # as a customer would: the agent tail-filters the shop's container logs and
-# sends what the policy keeps to a FeatureTrace tenant, with that tenant's
-# ingest API key.
+# the services' spans (OTLP), and sends what the policy keeps to a
+# FeatureTrace tenant, with that tenant's ingest API key.
 #
 #   cp .env.example .env        # your tenant and API key (or scripts/local-env.sh)
 #   docker compose up --build
@@ -54,6 +54,9 @@ services:
         APP: catalog-api
     environment:
       PORT: "3000"
+      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
+      # judged together with the container's log lines.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
       DATABASE_URL: postgres://demo:demo@postgres:5432/catalog
     healthcheck: *http-health
     depends_on:
@@ -72,6 +75,9 @@ services:
         APP: orders-api
     environment:
       PORT: "3000"
+      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
+      # judged together with the container's log lines.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
       DATABASE_URL: postgres://demo:demo@postgres:5432/orders
       CATALOG_API_URL: http://catalog-api:3000
       INVENTORY_API_URL: http://inventory-api:3000
@@ -95,6 +101,9 @@ services:
       dockerfile: feature-trace-demo/inventory-api/Dockerfile
     environment:
       PORT: "3000"
+      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
+      # judged together with the container's log lines.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
       CATALOG_API_URL: http://catalog-api:3000
     healthcheck: *http-health
     depends_on:
@@ -111,6 +120,9 @@ services:
       dockerfile: feature-trace-demo/payments-api/Dockerfile
     environment:
       PORT: "3000"
+      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
+      # judged together with the container's log lines.
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
     healthcheck: *http-health
     depends_on:
       featuretrace-agent:

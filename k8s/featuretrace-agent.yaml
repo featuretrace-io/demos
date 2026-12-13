@@ -150,6 +150,9 @@ metadata:
   name: featuretrace-agent
   namespace: featuretrace-demo
 spec:
+  # A pod's spans go to the agent on its own node, the one that tails its
+  # logs, so the trace's spans and logs are judged together.
+  internalTrafficPolicy: Local
   selector:
     app: featuretrace-agent
   ports:

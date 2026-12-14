@@ -7,6 +7,9 @@
 #   cp .env.example .env        # your tenant and API key (or scripts/local-env.sh)
 #   docker compose up --build
 #
+# Everything comes from public registries: the agent image from ghcr.io, the
+# SDKs from npm (@featuretrace/sdk) and the Go module proxy (featuretrace.io/sdk).
+#
 #   Shop:                 http://localhost:8080 (DEMO_SHOP_PORT)
 #   FeatureTrace Agent:   http://localhost:4318/stats
 
@@ -48,8 +51,7 @@ services:
     <<: *traced
     image: featuretrace-demo/catalog-api:local
     build:
-      context: ..
-      dockerfile: feature-trace-demo/backend/Dockerfile
+      context: ./backend
       args:
         APP: catalog-api
     environment:
@@ -69,8 +71,7 @@ services:
     <<: *traced
     image: featuretrace-demo/orders-api:local
     build:
-      context: ..
-      dockerfile: feature-trace-demo/backend/Dockerfile
+      context: ./backend
       args:
         APP: orders-api
     environment:
@@ -96,9 +97,7 @@ services:
   inventory-api:
     <<: *traced
     image: featuretrace-demo/inventory-api:local
-    build:
-      context: ..
-      dockerfile: feature-trace-demo/inventory-api/Dockerfile
+    build: ./inventory-api
     environment:
       PORT: "3000"
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
@@ -115,9 +114,7 @@ services:
   payments-api:
     <<: *traced
     image: featuretrace-demo/payments-api:local
-    build:
-      context: ..
-      dockerfile: feature-trace-demo/payments-api/Dockerfile
+    build: ./payments-api
     environment:
       PORT: "3000"
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
@@ -151,8 +148,9 @@ services:
   #   container logs ──▶ featuretrace-agent ──gRPC + API key──▶ <tenant>.ingest.<domain>
 
   featuretrace-agent:
-    build: ../feature-trace-agent
-    image: featuretrace-agent:demo
+    # The public agent image. FEATURETRACE_AGENT_IMAGE runs another build, for
+    # instance one made from a checkout of ft-agent.
+    image: ${FEATURETRACE_AGENT_IMAGE:-ghcr.io/featuretrace-io/ft-agent:0.1}
     restart: unless-stopped
     ports:
       - "4317:4317" # OTLP/gRPC in

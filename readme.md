@@ -16,6 +16,21 @@ Every service writes its logs to stdout and sends its spans to the agent over OT
 
 This repository holds only what is observed (the shop and its Postgres) and the agent next to it. FeatureTrace itself runs elsewhere: the hosted service, or a local copy from the `featuretrace.io` repository.
 
+Cloning this repository is enough. Everything else comes from public registries:
+
+| What | From |
+| --- | --- |
+| FeatureTrace Agent | `ghcr.io/featuretrace-io/ft-agent` (Docker image) |
+| Nest SDK | `@featuretrace/sdk` on npm |
+| Go SDK | `featuretrace.io/sdk` (Go module) |
+
+```bash
+git clone https://github.com/featuretrace-io/demos.git
+cd demos
+cp .env.example .env    # your tenant and API key
+docker compose up --build -d
+```
+
 ## Your tenant and key
 
 The agent sends to your tenant's ingest address and proves who it is with the tenant's ingest API key:
@@ -47,12 +62,11 @@ A kept trace is kept whole, so one checkout shows the storefront, orders, catalo
 
 ## Run it with Docker Compose
 
-Needs Docker with Compose v2, and `.env` (above). FeatureTrace Agent is built from `../feature-trace-agent`. The shop images compile against `../sdk-go` and `../sdk-nodejs`.
+Needs Docker with Compose v2, and `.env` (above). Compose pulls FeatureTrace Agent and builds the shop images; the builds install the SDKs from npm and the Go module proxy.
 
 If this directory was used for the previous demo, wipe the old Postgres volume and the old containers first so the `catalog` and `orders` databases are created: `docker compose down -v --remove-orphans`. `--remove-orphans` also removes the FeatureTrace containers that this file used to start.
 
 ```bash
-cd feature-trace-demo
 docker compose up --build -d
 ```
 
@@ -72,19 +86,18 @@ Same images, same policy. FeatureTrace Agent is a DaemonSet: it tails `/var/log/
 A trace is judged by the FeatureTrace Agent that saw it. On one node that is the whole shop. That is the setup this demo is for (kind, k3d, minikube).
 
 ```bash
-cd feature-trace-demo
 ./k8s/up.sh                  # builds the images, loads them into kind, stores .env in a Secret, applies k8s/
 LOAD_IMAGES=minikube ./k8s/up.sh
 ./k8s/port-forward.sh        # localhost:8080 (shop), :4318 (agent stats)
 ```
 
-`k8s/up.sh` stores the endpoint and the key in the Secret `featuretrace-agent` (namespace `featuretrace-demo`), which the DaemonSet reads. Run it again after changing `.env`. A variable set on the command line wins over `.env`. To send to FeatureTrace's own data plane in the same cluster (`make k8s` in `../featuretrace.io`, no API keys there yet):
+The nodes pull FeatureTrace Agent from ghcr.io; `k8s/up.sh` builds and loads only the shop images. It stores the endpoint and the key in the Secret `featuretrace-agent` (namespace `featuretrace-demo`), which the DaemonSet reads. Run it again after changing `.env`. A variable set on the command line wins over `.env`. To send to FeatureTrace's own data plane in the same cluster (`make k8s` in `../featuretrace.io`, no API keys there yet):
 
 ```bash
 FEATURETRACE_ENDPOINT=ingest-api.featuretrace.svc.cluster.local:50051 ./k8s/up.sh
 ```
 
-`kubectl apply -k feature-trace-demo/k8s` applies the manifests once the images are on the nodes and the Secret exists. Data volumes are emptyDirs: a deleted pod starts empty.
+`kubectl apply -k k8s` applies the manifests once the images are on the nodes and the Secret exists. Data volumes are emptyDirs: a deleted pod starts empty.
 
 ## Walk through it
 
@@ -133,7 +146,7 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 ## How the shop is wired
 
 - **Opt-in.** Compose labels traced services `featuretrace.io/enabled=true` (`x-traced` in `docker-compose.yaml`) and gives them the `json-file` log driver. Kubernetes sets the same opt-in as a pod annotation. FeatureTrace Agent is not opted in.
-- **JSON logs.** The Nest services use `@featuretrace.io/sdk`. The Go services use `sdk-go`. nginx logs API calls the same way (`frontend/nginx.conf.template`). PostgreSQL stays plain text; FeatureTrace Agent still collects it and samples it with everything else.
+- **JSON logs.** The Nest services (`backend/`) use `@featuretrace/sdk`. The Go services use `featuretrace.io/sdk`. nginx logs API calls the same way (`frontend/nginx.conf.template`). PostgreSQL stays plain text; FeatureTrace Agent still collects it and samples it with everything else.
 - **One trace per request.** The browser and the load script send `x-trace-id` and `x-feature`. Each service joins that trace and forwards both headers. A feature named by the caller wins, so a checkout stays `checkout` on catalog, inventory, and payments instead of being renamed to the route's own feature.
 - **Chaos is process-wide.** `POST /api/chaos/payments`, `/api/chaos/inventory`, and `/api/chaos/catalog` with `{"mode":"off"}` or a fault mode (`outage`, `decline`, `slow`, `contention`). A slow fault logs a line, waits, then finishes, so the trace has a start and an end more than a second apart. The latency rule reads that span of time.
 
@@ -145,4 +158,14 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 - **A local FeatureTrace is not reachable.** The agent resolves `<tenant>.ingest.localhost` to this machine (`host-gateway`) and sends to Traefik's published port. Check that `make dev` is running in `../featuretrace.io`, and that `FEATURETRACE_ENDPOINT` carries its `FT_HTTP_PORT` (8080 under rootless podman).
 - **FeatureTrace Agent cannot read Docker's log files.** Compose mounts `/var/lib/docker/containers` from the host. That path is the Linux Docker Engine layout. On Docker Desktop the files live inside the VM.
 - **Empty catalog or orders-api restarting.** Postgres init scripts run only on a new volume. `docker compose down -v` and start again.
-- **Kubernetes images not pulling.** The manifests use `imagePullPolicy: IfNotPresent` and local tags. `./k8s/up.sh` loads them into kind. A cluster that pulls from a registry needs those tags pushed and the pull policy changed.
+- **Kubernetes images not pulling.** The shop manifests use `imagePullPolicy: IfNotPresent` and local tags. `./k8s/up.sh` loads them into kind. A cluster that pulls from a registry needs those tags pushed and the pull policy changed. The agent image is public on ghcr.io.
+
+## Changing an SDK or the agent
+
+For work on the SDKs or the agent themselves, with their repositories checked out next to this one:
+
+- **Agent.** `docker build -t featuretrace-agent:dev ../ft-agent`, then `FEATURETRACE_AGENT_IMAGE=featuretrace-agent:dev` in `.env`.
+- **Go SDK.** `go work init ./inventory-api ./payments-api ../sdk-go` for local runs (`go.work` is git-ignored).
+- **Nest SDK.** In `../sdk-nodejs`, `npm run build && npm pack`, then in `backend/`, `npm install ../../sdk-nodejs/featuretrace-sdk-<version>.tgz`. Do not commit that change to `package.json`.
+
+The Docker images always build against the published versions.

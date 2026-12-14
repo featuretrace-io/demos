@@ -1,12 +1,11 @@
-# Build context is the workspace root, so the image can compile against
-# the Go SDK in sdk-go.
-#   docker build -f feature-trace-demo/payments-api/Dockerfile .
+# featuretrace.io/sdk comes from the Go module proxy like any other module.
+#   docker build payments-api
 
 FROM golang:1.26-alpine AS build
 WORKDIR /src
-COPY sdk-go ./sdk-go
-COPY feature-trace-demo/payments-api ./feature-trace-demo/payments-api
-WORKDIR /src/feature-trace-demo/payments-api
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
 RUN go build -o /out/payments-api .
 
 FROM alpine:3.22

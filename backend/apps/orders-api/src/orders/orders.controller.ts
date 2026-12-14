@@ -1,5 +1,5 @@
 import { Body, Controller, Get, Post } from '@nestjs/common';
-import { Feature } from '@featuretrace.io/sdk';
+import { Feature } from '@featuretrace/sdk';
 import { CheckoutInput, OrdersService } from './orders.service';
 
 @Controller('orders')

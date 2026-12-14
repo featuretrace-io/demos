@@ -1,3 +1,5 @@
 # Tenant and API key of the demo agent (see .env.example).
 .env
 __pycache__/
+go.work
+go.work.sum

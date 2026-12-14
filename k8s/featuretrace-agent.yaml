@@ -94,7 +94,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: featuretrace-agent
-          image: featuretrace-agent:demo
+          image: ghcr.io/featuretrace-io/ft-agent:0.1
           imagePullPolicy: IfNotPresent
           args: ["/etc/featuretrace-agent/config.yaml"]
           env:

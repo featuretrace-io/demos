@@ -37,8 +37,8 @@ images=(
   featuretrace-demo/orders-api:local
   featuretrace-demo/payments-api:local
   featuretrace-demo/inventory-api:local
-  featuretrace-agent:demo
 )
+# The agent image is public (ghcr.io); the nodes pull it themselves.
 
 case "$loader" in
   kind)

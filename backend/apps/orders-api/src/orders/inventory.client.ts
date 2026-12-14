@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { tracedFetch } from '@featuretrace.io/sdk';
+import { tracedFetch } from '@featuretrace/sdk';
 import { downstream, readBody } from './catalog.client';
 
 export interface Reservation {

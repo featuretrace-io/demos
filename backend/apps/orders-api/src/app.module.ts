@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
-import { HealthController } from '@featuretrace.io/sdk';
+import { HealthController } from '@featuretrace/sdk';
 import { CatalogClient } from './orders/catalog.client';
 import { InventoryClient } from './orders/inventory.client';
 import { Order } from './orders/order.entity';

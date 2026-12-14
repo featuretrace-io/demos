@@ -13,18 +13,7 @@
     "baseUrl": "./",
     "skipLibCheck": true,
     "strictNullChecks": true,
-    "noImplicitAny": true,
-    "paths": {
-      "@featuretrace.io/sdk": ["../../sdk-nodejs/src"],
-      "@featuretrace.io/sdk/*": ["../../sdk-nodejs/src/*"],
-      "@nestjs/common": ["node_modules/@nestjs/common"],
-      "@nestjs/common/*": ["node_modules/@nestjs/common/*"],
-      "@nestjs/core": ["node_modules/@nestjs/core"],
-      "@nestjs/core/*": ["node_modules/@nestjs/core/*"],
-      "rxjs": ["node_modules/rxjs"],
-      "rxjs/*": ["node_modules/rxjs/*"],
-      "express": ["node_modules/@types/express"]
-    }
+    "noImplicitAny": true
   },
   "exclude": ["node_modules", "dist"]
 }

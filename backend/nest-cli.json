@@ -6,7 +6,6 @@
   "sourceRoot": "apps/catalog-api/src",
   "compilerOptions": {
     "webpack": true,
-    "webpackConfigPath": "webpack.config.js",
     "tsConfigPath": "apps/catalog-api/tsconfig.app.json"
   },
   "projects": {
@@ -16,8 +15,7 @@
       "entryFile": "main",
       "sourceRoot": "apps/catalog-api/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/catalog-api/tsconfig.app.json",
-        "webpackConfigPath": "webpack.config.js"
+        "tsConfigPath": "apps/catalog-api/tsconfig.app.json"
       }
     },
     "orders-api": {
@@ -26,8 +24,7 @@
       "entryFile": "main",
       "sourceRoot": "apps/orders-api/src",
       "compilerOptions": {
-        "tsConfigPath": "apps/orders-api/tsconfig.app.json",
-        "webpackConfigPath": "webpack.config.js"
+        "tsConfigPath": "apps/orders-api/tsconfig.app.json"
       }
     }
   }

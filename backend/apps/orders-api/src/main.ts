@@ -1,5 +1,5 @@
 import { NestFactory } from '@nestjs/core';
-import { JsonLogger, instrument } from '@featuretrace.io/sdk';
+import { JsonLogger, instrument } from '@featuretrace/sdk';
 import { AppModule } from './app.module';
 
 async function bootstrap() {

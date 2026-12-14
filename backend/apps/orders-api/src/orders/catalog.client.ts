@@ -1,5 +1,5 @@
 import { HttpException, Injectable, Logger, NotFoundException } from '@nestjs/common';
-import { tracedFetch } from '@featuretrace.io/sdk';
+import { tracedFetch } from '@featuretrace/sdk';
 
 export interface BookQuote {
   sku: string;

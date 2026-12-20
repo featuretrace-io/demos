@@ -14,6 +14,10 @@ import (
 
 const slowDelay = 1500 * time.Millisecond
 
+// Counted for every charge, whatever the agent keeps of its traces.
+var charges = sdk.NewCounter("payments.charges", sdk.Unit("{charge}"),
+	sdk.Description("Charges asked of the card acquirer, by outcome: authorized, declined or failed."))
+
 func main() {
 	addr := ":" + env("PORT", "3000")
 	logger := sdk.NewLogger("payments-api")
@@ -55,6 +59,7 @@ func (s *server) charge(w http.ResponseWriter, r *http.Request) {
 			"amount_cents": in.AmountCents,
 			"order_ref":    in.OrderRef,
 		})
+		charges.Add(r.Context(), 1, sdk.Labels{"outcome": "failed"})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "payment processor unavailable"})
 		return
 	case "decline":
@@ -62,6 +67,7 @@ func (s *server) charge(w http.ResponseWriter, r *http.Request) {
 			"amount_cents": in.AmountCents,
 			"order_ref":    in.OrderRef,
 		})
+		charges.Add(r.Context(), 1, sdk.Labels{"outcome": "declined"})
 		writeJSON(w, http.StatusPaymentRequired, map[string]string{"message": "card declined"})
 		return
 	case "slow":
@@ -75,6 +81,7 @@ func (s *server) charge(w http.ResponseWriter, r *http.Request) {
 		"amount_cents": in.AmountCents,
 		"order_ref":    in.OrderRef,
 	})
+	charges.Add(r.Context(), 1, sdk.Labels{"outcome": "authorized"})
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":           id,
 		"amount_cents": in.AmountCents,

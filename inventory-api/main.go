@@ -20,6 +20,11 @@ const (
 	catalogWait = 60 * time.Second
 )
 
+// Counted for every reservation, whatever the agent keeps of its traces. The
+// sku is not a label: a catalog has too many, and each would be a series.
+var reservations = sdk.NewCounter("inventory.reservations", sdk.Unit("{reservation}"),
+	sdk.Description("Reservations asked for, by outcome: reserved, short (not enough stock), locked or failed."))
+
 func main() {
 	addr := ":" + env("PORT", "3000")
 	catalogURL := env("CATALOG_API_URL", "http://catalog-api:3000")
@@ -37,6 +42,8 @@ func main() {
 		stock:        stock,
 		reservations: map[string]reservation{},
 	}
+	sdk.NewGaugeFunc("inventory.stock", srv.inStock, sdk.Unit("{book}"),
+		sdk.Description("Books on the shelves, of every sku together."))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
@@ -82,10 +89,12 @@ func (s *server) reserve(w http.ResponseWriter, r *http.Request) {
 	switch s.chaos.get() {
 	case "outage":
 		s.log.Error(r.Context(), "warehouse unavailable", map[string]any{"sku": in.SKU, "qty": in.Qty})
+		reservations.Add(r.Context(), 1, sdk.Labels{"outcome": "failed"})
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"message": "warehouse unavailable"})
 		return
 	case "contention":
 		s.log.Warn(r.Context(), "could not lock stock", map[string]any{"sku": in.SKU, "qty": in.Qty})
+		reservations.Add(r.Context(), 1, sdk.Labels{"outcome": "locked"})
 		writeJSON(w, http.StatusConflict, map[string]string{"message": "could not lock stock"})
 		return
 	case "slow":
@@ -103,6 +112,7 @@ func (s *server) reserve(w http.ResponseWriter, r *http.Request) {
 	}
 	if left < in.Qty {
 		s.log.Warn(r.Context(), "not enough stock", map[string]any{"sku": in.SKU, "qty": in.Qty, "left": left})
+		reservations.Add(r.Context(), 1, sdk.Labels{"outcome": "short"})
 		writeJSON(w, http.StatusConflict, map[string]string{"message": "not enough stock"})
 		return
 	}
@@ -110,7 +120,19 @@ func (s *server) reserve(w http.ResponseWriter, r *http.Request) {
 	id := newID()
 	s.reservations[id] = reservation{id: id, sku: in.SKU, qty: in.Qty}
 	s.log.Info(r.Context(), "stock reserved", map[string]any{"reservation_id": id, "sku": in.SKU, "qty": in.Qty, "left": left - in.Qty})
+	reservations.Add(r.Context(), 1, sdk.Labels{"outcome": "reserved"})
 	writeJSON(w, http.StatusCreated, map[string]any{"id": id, "sku": in.SKU, "qty": in.Qty})
+}
+
+// inStock is read at each metrics export.
+func (s *server) inStock() float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	total := 0
+	for _, left := range s.stock {
+		total += left
+	}
+	return float64(total)
 }
 
 func (s *server) release(w http.ResponseWriter, r *http.Request) {

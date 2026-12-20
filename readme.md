@@ -9,10 +9,10 @@ browser ─▶ storefront (nginx) ─▶ orders-api ─▶ catalog-api ─▶ po
                                       └─▶ payments-api    (charge, in memory)
 
 container or pod logs ─┐
-OTLP spans (:4318) ────┴▶ featuretrace-agent ─gRPC + API key─▶ <tenant>.ingest.featuretrace.io ─▶ FeatureTrace
+OTLP spans, metrics ───┴▶ featuretrace-agent ─gRPC + API key─▶ <tenant>.ingest.featuretrace.io ─▶ FeatureTrace
 ```
 
-Every service writes its logs to stdout and sends its spans to the agent over OTLP/HTTP (`OTEL_EXPORTER_OTLP_ENDPOINT`): one server span per request, and a client span per call it makes, with the W3C `traceparent` header between services. The agent judges a trace's spans and logs together, so a kept checkout arrives as one span tree, orders-api down to payments-api, with every service's log lines in place (the storefront, nginx, sends log lines only).
+Every service writes its logs to stdout and sends its spans to the agent over OTLP/HTTP (`OTEL_EXPORTER_OTLP_ENDPOINT`): one server span per request, and a client span per call it makes, with the W3C `traceparent` header between services. They send their metrics the same way, and those are never sampled. The agent judges a trace's spans and logs together, so a kept checkout arrives as one span tree, orders-api down to payments-api, with every service's log lines in place (the storefront, nginx, sends log lines only).
 
 This repository holds only what is observed (the shop and its Postgres) and the agent next to it. FeatureTrace itself runs elsewhere: the hosted service, or a local copy from the `featuretrace.io` repository.
 
@@ -59,6 +59,25 @@ What the policy keeps (`feature-trace/featuretrace-agent.yaml`, and the same rul
 | rest | 5% of browsing, search, listing orders, and PostgreSQL chatter |
 
 A kept trace is kept whole, so one checkout shows the storefront, orders, catalog, inventory, and payments lines together.
+
+These rules are the starting point. Once the workspace has a policy of its own, set under *Cut noise* on the dashboard, the agent runs that one instead, within 30 seconds and without a restart.
+
+## Metrics
+
+What the shop counts itself, whatever the policy keeps of its traces:
+
+| Metric | Labels | From |
+| --- | --- | --- |
+| `orders.placed`, `orders.revenue` (USD), `orders.value` (USD, how orders spread) | | orders-api |
+| `checkout.failures` | `step`: `price`, `stock`, `payment`, `order` | orders-api |
+| `payments.charges` | `outcome`: `authorized`, `declined`, `failed` | payments-api |
+| `inventory.reservations` | `outcome`: `reserved`, `short`, `locked`, `failed` | inventory-api |
+| `inventory.stock` | | inventory-api |
+| `catalog.searches` | `result`: `found`, `empty` | catalog-api |
+
+The SDKs add the feature of the request, so `orders.placed` can be read for `checkout` alone, and an example trace to open from the chart. They also measure requests, calls between services and the runtime (`http.server.request.duration`, `go.memory.used`, `nodejs.eventloop.utilization`, and so on) without any code.
+
+A label is a short list of values. A sku or an order id would make a series of each, which is what logs and traces are for.
 
 ## Run it with Docker Compose
 
@@ -110,6 +129,8 @@ Keep the shop (http://localhost:8080) and your FeatureTrace dashboard (`https://
 5. **Slowness on a feature you do not keep.** *Search takes 1.2s*, then search for "le guin". `search-books` is sampled, so a fast search usually never arrives. The slow one does, under the slow rule. The waterfall is a single service with a one-second gap in its logs.
 6. **Where the time went.** *Acquirer takes 1.5s* and place an order. The trace is a checkout, and the payments line sits 1.5s after orders-api started it.
 
+7. **Count what it cost.** Open *Metrics* and pick `checkout.failures`, one line per `step`. The incidents above are all there, in full, next to `orders.revenue`. *Add to a dashboard* keeps the chart; a dashboard also takes the most frequent errors, the slowest traces and each feature against its targets.
+
 Every dashboard view is a URL (`?feature=checkout&level=error`, `?trace_id=…`).
 
 The same incidents are shop-wide. The buttons and the script below write the same chaos mode, so a load test and a person at the counter hit one outage.
@@ -148,6 +169,7 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 - **Opt-in.** Compose labels traced services `featuretrace.io/enabled=true` (`x-traced` in `docker-compose.yaml`) and gives them the `json-file` log driver. Kubernetes sets the same opt-in as a pod annotation. FeatureTrace Agent is not opted in.
 - **JSON logs.** The Nest services (`backend/`) use `@featuretrace/sdk`. The Go services use `featuretrace.io/sdk`. nginx logs API calls the same way (`frontend/nginx.conf.template`). PostgreSQL stays plain text; FeatureTrace Agent still collects it and samples it with everything else.
 - **One trace per request.** The browser and the load script send `x-trace-id` and `x-feature`. Each service joins that trace and forwards both headers. A feature named by the caller wins, so a checkout stays `checkout` on catalog, inventory, and payments instead of being renamed to the route's own feature.
+- **Metrics are made once, at the top of a file** (`createCounter` in `orders.service.ts`, `sdk.NewCounter` in `payments-api/main.go`) and counted inside the request, which is how they get its feature.
 - **Chaos is process-wide.** `POST /api/chaos/payments`, `/api/chaos/inventory`, and `/api/chaos/catalog` with `{"mode":"off"}` or a fault mode (`outage`, `decline`, `slow`, `contention`). A slow fault logs a line, waits, then finishes, so the trace has a start and an end more than a second apart. The latency rule reads that span of time.
 
 ## Troubleshooting
@@ -156,6 +178,7 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 - **Nothing in FeatureTrace.** Compose: `docker compose logs featuretrace-agent` should print `tailing …` and `sent batch of N records`. Kubernetes: `kubectl -n featuretrace-demo logs daemonset/featuretrace-agent`. The shop pods need the annotation, and the DaemonSet needs `/var/log/pods` on the node (kind and k3d have it).
 - **`Unauthenticated` or `PermissionDenied` in the agent's log.** `Unauthenticated`: the key is wrong or was revoked. `PermissionDenied`: the key belongs to another tenant than `FEATURETRACE_TENANT`, or the tenant is suspended.
 - **A local FeatureTrace is not reachable.** The agent resolves `<tenant>.ingest.localhost` to this machine (`host-gateway`) and sends to Traefik's published port. Check that `make dev` is running in `../featuretrace.io`, and that `FEATURETRACE_ENDPOINT` carries its `FT_HTTP_PORT` (8080 under rootless podman).
+- **Traces arrive, but no metrics.** The agent needs version 0.2 or later: `docker compose pull featuretrace-agent`, and check `FEATURETRACE_AGENT_IMAGE` in `.env`. `metric_points_received` on http://localhost:4318/stats counts what the shop sends, every 15 seconds.
 - **FeatureTrace Agent cannot read Docker's log files.** Compose mounts `/var/lib/docker/containers` from the host. That path is the Linux Docker Engine layout. On Docker Desktop the files live inside the VM.
 - **Empty catalog or orders-api restarting.** Postgres init scripts run only on a new volume. `docker compose down -v` and start again.
 - **Kubernetes images not pulling.** The shop manifests use `imagePullPolicy: IfNotPresent` and local tags. `./k8s/up.sh` loads them into kind. A cluster that pulls from a registry needs those tags pushed and the pull policy changed. The agent image is public on ghcr.io.

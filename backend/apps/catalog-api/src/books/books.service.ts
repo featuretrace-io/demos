@@ -1,3 +1,4 @@
+import { createCounter } from '@featuretrace/sdk';
 import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
@@ -6,6 +7,11 @@ import { Book } from './book.entity';
 import { CATALOG } from './catalog';
 
 const SLOW_MS = 1200;
+
+const searches = createCounter('catalog.searches', {
+  unit: '{search}',
+  description: 'Searches of the catalog, by result: found something, or empty.',
+});
 
 @Injectable()
 export class BooksService implements OnModuleInit {
@@ -36,11 +42,13 @@ export class BooksService implements OnModuleInit {
     }
     this.logger.log({ message: 'searching catalog', query: q });
     if (!q) return this.list();
-    return this.books
+    const found = await this.books
       .createQueryBuilder('book')
       .where('book.title ILIKE :q OR book.author ILIKE :q', { q: `%${q}%` })
       .orderBy('book.title', 'ASC')
       .getMany();
+    searches.add(1, { result: found.length > 0 ? 'found' : 'empty' });
+    return found;
   }
 
   async one(sku: string): Promise<Book> {

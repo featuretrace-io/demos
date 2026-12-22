@@ -68,21 +68,31 @@ scenarios:
 	browse := fs.Float64("browse", 20, "catalog requests per second")
 	search := fs.Float64("search", 6, "search requests per second")
 	checkout := fs.Float64("checkout", 2, "checkout requests per second")
-	fs.Parse(args)
-	if fs.NArg() != 1 {
+	// Flags go before the scenario or after it: Go's flag package stops at
+	// the first word that is not one, so parse again from past it.
+	var named []string
+	for rest := args; ; {
+		fs.Parse(rest)
+		if fs.NArg() == 0 {
+			break
+		}
+		named, rest = append(named, fs.Arg(0)), fs.Args()[1:]
+	}
+	if len(named) != 1 {
 		fs.Usage()
 		return fmt.Errorf("one scenario is required")
 	}
-	scenario, ok := scenarios[fs.Arg(0)]
+	name := named[0]
+	scenario, ok := scenarios[name]
 	if !ok {
 		fs.Usage()
-		return fmt.Errorf("unknown scenario %q", fs.Arg(0))
+		return fmt.Errorf("unknown scenario %q", name)
 	}
 
 	origin := strings.TrimRight(*base, "/")
 	fmt.Printf("incident %s: payments=%s inventory=%s catalog=%s\n",
-		fs.Arg(0), scenario.modes["payments"], scenario.modes["inventory"], scenario.modes["catalog"])
-	if fs.Arg(0) != "clear" {
+		name, scenario.modes["payments"], scenario.modes["inventory"], scenario.modes["catalog"])
+	if name != "clear" {
 		defer func() {
 			fmt.Println("clearing faults")
 			if err := applyChaos(origin, scenarios["clear"].modes); err != nil {
@@ -93,7 +103,7 @@ scenarios:
 	if err := applyChaos(origin, scenario.modes); err != nil {
 		return err
 	}
-	if fs.Arg(0) == "clear" {
+	if name == "clear" {
 		fmt.Println(scenario.look)
 		return nil
 	}

@@ -130,6 +130,8 @@ Keep the shop (http://localhost:8080) and your FeatureTrace dashboard (`https://
 6. **Where the time went.** *Acquirer takes 1.5s* and place an order. The trace is a checkout, and the payments line sits 1.5s after orders-api started it.
 
 7. **Count what it cost.** Open *Metrics* and pick `checkout.failures`, one line per `step`. The incidents above are all there, in full, next to `orders.revenue`. *Add to a dashboard* keeps the chart; a dashboard also takes the most frequent errors, the slowest traces and each feature against its targets.
+8. **Ship a version.** Each service reports its version (`OTEL_RESOURCE_ATTRIBUTES` in `docker-compose.yaml`; payments-api is 2.4.0). Run `PAYMENTS_API_VERSION=2.4.1 docker compose up -d payments-api`, then choose *Payment processor down* and place a few orders. *Services* shows 2.4.1 as a deploy, a dashed line on payments-api's charts and on checkout's. The deploy's page compares each feature before and after it, and lists the errors that appeared or grew.
+9. **Every failure, counted.** *Errors* groups failures by what went wrong (exception type, message, the line of code), counted by the agent before sampling, so the counts include the checkouts the policy dropped. A signature first counted in the last day is *new*; one back in a version after a version without it is *regressed*. An editor can ignore one.
 
 Every dashboard view is a URL (`?feature=checkout&level=error`, `?trace_id=…`).
 
@@ -178,6 +180,7 @@ Rates are `-browse`, `-search`, and `-checkout`, in requests per second. In-flig
 - **Nothing in FeatureTrace.** Compose: `docker compose logs featuretrace-agent` should print `tailing …` and `sent batch of N records`. Kubernetes: `kubectl -n featuretrace-demo logs daemonset/featuretrace-agent`. The shop pods need the annotation, and the DaemonSet needs `/var/log/pods` on the node (kind and k3d have it).
 - **`Unauthenticated` or `PermissionDenied` in the agent's log.** `Unauthenticated`: the key is wrong or was revoked. `PermissionDenied`: the key belongs to another tenant than `FEATURETRACE_TENANT`, or the tenant is suspended.
 - **A local FeatureTrace is not reachable.** The agent resolves `<tenant>.ingest.localhost` to this machine (`host-gateway`) and sends to Traefik's published port. Check that `make dev` is running in `../featuretrace.io`, and that `FEATURETRACE_ENDPOINT` carries its `FT_HTTP_PORT` (8080 under rootless podman).
+- **No versions, deploys or *Errors*.** They need agent 0.3 or later, and SDKs 0.4 or later for the versions: `docker compose pull featuretrace-agent` and `docker compose build`.
 - **Traces arrive, but no metrics.** The agent needs version 0.2 or later: `docker compose pull featuretrace-agent`, and check `FEATURETRACE_AGENT_IMAGE` in `.env`. `metric_points_received` on http://localhost:4318/stats counts what the shop sends, every 15 seconds.
 - **FeatureTrace Agent cannot read Docker's log files.** Compose mounts `/var/lib/docker/containers` from the host. That path is the Linux Docker Engine layout. On Docker Desktop the files live inside the VM.
 - **Empty catalog or orders-api restarting.** Postgres init scripts run only on a new volume. `docker compose down -v` and start again.

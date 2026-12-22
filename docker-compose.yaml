@@ -59,6 +59,9 @@ services:
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
       # judged together with the container's log lines.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+      # The version FeatureTrace sees: change it and restart the service to
+      # ship a deploy.
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${CATALOG_API_VERSION:-1.4.0},deployment.environment.name=demo
       DATABASE_URL: postgres://demo:demo@postgres:5432/catalog
     healthcheck: *http-health
     depends_on:
@@ -79,6 +82,9 @@ services:
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
       # judged together with the container's log lines.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+      # The version FeatureTrace sees: change it and restart the service to
+      # ship a deploy.
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${ORDERS_API_VERSION:-3.2.0},deployment.environment.name=demo
       DATABASE_URL: postgres://demo:demo@postgres:5432/orders
       CATALOG_API_URL: http://catalog-api:3000
       INVENTORY_API_URL: http://inventory-api:3000
@@ -103,6 +109,9 @@ services:
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
       # judged together with the container's log lines.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+      # The version FeatureTrace sees: change it and restart the service to
+      # ship a deploy.
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${INVENTORY_API_VERSION:-1.1.0},deployment.environment.name=demo
       CATALOG_API_URL: http://catalog-api:3000
     healthcheck: *http-health
     depends_on:
@@ -120,6 +129,9 @@ services:
       # Spans (one per request and per call) to the agent's OTLP/HTTP port,
       # judged together with the container's log lines.
       OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+      # The version FeatureTrace sees: change it and restart the service to
+      # ship a deploy (PAYMENTS_API_VERSION=2.4.1 docker compose up -d payments-api).
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${PAYMENTS_API_VERSION:-2.4.0},deployment.environment.name=demo
     healthcheck: *http-health
     depends_on:
       featuretrace-agent:
@@ -150,7 +162,7 @@ services:
   featuretrace-agent:
     # The public agent image. FEATURETRACE_AGENT_IMAGE runs another build, for
     # instance one made from a checkout of ft-agent.
-    image: ${FEATURETRACE_AGENT_IMAGE:-ghcr.io/featuretrace-io/ft-agent:0.2}
+    image: ${FEATURETRACE_AGENT_IMAGE:-ghcr.io/featuretrace-io/ft-agent:0.3}
     restart: unless-stopped
     ports:
       - "4317:4317" # OTLP/gRPC in

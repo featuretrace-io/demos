@@ -35,6 +35,9 @@ spec:
             # Spans to the agent on this node (the Service routes node-local).
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://featuretrace-agent:4318
+            # The version FeatureTrace sees; a new one is a deploy.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=1.4.0,deployment.environment.name=demo
             - name: DATABASE_URL
               value: postgres://demo:demo@postgres:5432/catalog
           readinessProbe:
@@ -93,6 +96,9 @@ spec:
             # Spans to the agent on this node (the Service routes node-local).
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://featuretrace-agent:4318
+            # The version FeatureTrace sees; a new one is a deploy.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=2.4.0,deployment.environment.name=demo
           readinessProbe:
             httpGet:
               path: /health
@@ -153,6 +159,9 @@ spec:
             # Spans to the agent on this node (the Service routes node-local).
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://featuretrace-agent:4318
+            # The version FeatureTrace sees; a new one is a deploy.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=1.1.0,deployment.environment.name=demo
             - name: CATALOG_API_URL
               value: http://catalog-api:3000
           readinessProbe:
@@ -221,6 +230,9 @@ spec:
             # Spans to the agent on this node (the Service routes node-local).
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://featuretrace-agent:4318
+            # The version FeatureTrace sees; a new one is a deploy.
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=3.2.0,deployment.environment.name=demo
             - name: DATABASE_URL
               value: postgres://demo:demo@postgres:5432/orders
             - name: CATALOG_API_URL

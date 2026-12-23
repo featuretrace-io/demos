@@ -29,7 +29,7 @@ export class ReportsController {
   @Get('sales')
   @Feature('reports')
   async sales() {
-    markLongProcess('orders-api');
+    markLongProcess();
     this.logger.log({ message: 'sales report started' });
     const totals = await this.part('collect the orders', () =>
       query('SELECT order totals', () =>

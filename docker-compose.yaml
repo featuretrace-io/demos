@@ -286,7 +286,7 @@ services:
   featuretrace-agent:
     # The public agent image. FEATURETRACE_AGENT_IMAGE runs another build, for
     # instance one made from a checkout of ft-agent.
-    image: ${FEATURETRACE_AGENT_IMAGE:-ghcr.io/featuretrace-io/ft-agent:0.3}
+    image: ${FEATURETRACE_AGENT_IMAGE:-ghcr.io/featuretrace-io/ft-agent:0.4}
     restart: unless-stopped
     ports:
       - "4317:4317" # OTLP/gRPC in

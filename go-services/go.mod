@@ -3,7 +3,7 @@ module featuretrace.io/demo/shop
 go 1.26.0
 
 require (
-	featuretrace.io/sdk v0.4.0
+	featuretrace.io/sdk v0.5.0
 	github.com/redis/go-redis/v9 v9.24.1
 )
 

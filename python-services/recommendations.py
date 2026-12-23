@@ -12,7 +12,8 @@ import random
 import time
 
 import redis
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from opentelemetry import metrics
 
 from faults import Faults
@@ -41,6 +42,13 @@ app.include_router(faults.routes)
 
 host, _, port = os.environ.get("CACHE_ADDR", "localhost:6379").partition(":")
 cache = redis.Redis(host=host, port=int(port or 6379), decode_responses=True, socket_timeout=1)
+
+
+@app.exception_handler(Exception)
+def crashed(_: Request, __: Exception) -> JSONResponse:
+    """uvicorn hangs up after a crash. Say so, or the caller's next request
+    goes out on a connection that is about to close, and never arrives."""
+    return JSONResponse({"message": "recommendations-api crashed"}, 500, {"Connection": "close"})
 
 
 @app.get("/health")

@@ -1,76 +1,76 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"net/http"
-	"os"
 	"sort"
 	"strings"
 	"time"
 )
 
-func runStats(args []string) error {
-	fs := flag.NewFlagSet("stats", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: go run ./scripts stats [flags]\n\nPrint FeatureTrace Agent keep/drop counters until interrupted.\n\n")
-		fs.PrintDefaults()
-	}
-	base := fs.String("base", env("STATS", "http://localhost:4318"), "FeatureTrace Agent origin")
-	interval := fs.Float64("interval", 2, "seconds between reads")
-	fs.Parse(args)
-
-	url := strings.TrimRight(*base, "/") + "/stats"
-	client := &http.Client{Timeout: 3 * time.Second}
-	wait := time.Duration(*interval * float64(time.Second))
-	previous := ""
-	for {
-		line, err := readStats(client, url)
-		if err != nil {
-			fmt.Printf("stats unavailable: %s\n", err)
-		} else if line != previous {
-			fmt.Println(line)
-			previous = line
-		}
-		time.Sleep(wait)
-	}
+// agentStats is what the agent says about itself at /stats.
+type agentStats struct {
+	TracesReceived int64            `json:"traces_received"`
+	TracesKept     int64            `json:"traces_kept"`
+	TracesDropped  int64            `json:"traces_dropped"`
+	Saved          float64          `json:"bytes_saved_ratio"`
+	KeptByReason   map[string]int64 `json:"kept_by_reason"`
+	ExportErrors   int64            `json:"export_errors"`
 }
 
-func readStats(client *http.Client, url string) (string, error) {
-	res, err := client.Get(url)
+func readStats(client *http.Client, base string) (agentStats, error) {
+	var stats agentStats
+	res, err := client.Get(strings.TrimRight(base, "/") + "/stats")
 	if err != nil {
-		return "", err
+		return stats, err
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s", res.Status)
+		return stats, fmt.Errorf("/stats answered %s", res.Status)
 	}
-	var stats struct {
-		LogsKept        int64            `json:"logs_kept"`
-		LogsDropped     int64            `json:"logs_dropped"`
-		BytesSavedRatio float64          `json:"bytes_saved_ratio"`
-		KeptByReason    map[string]int64 `json:"kept_by_reason"`
-	}
-	if err := json.NewDecoder(res.Body).Decode(&stats); err != nil {
-		return "", err
-	}
-	names := make([]string, 0, len(stats.KeptByReason))
-	for name := range stats.KeptByReason {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	reasons := make([]string, 0, len(names))
-	for _, name := range names {
-		reasons = append(reasons, fmt.Sprintf("%s=%d", name, stats.KeptByReason[name]))
-	}
-	return fmt.Sprintf("kept=%d dropped=%d saved=%.1f%%  %s",
-		stats.LogsKept, stats.LogsDropped, stats.BytesSavedRatio*100, strings.Join(reasons, " ")), nil
+	return stats, json.NewDecoder(res.Body).Decode(&stats)
 }
 
-func env(key, fallback string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
+func (s agentStats) String() string {
+	by := s.KeptByReason
+	names := make([]string, 0, len(by))
+	for name := range by {
+		names = append(names, name)
 	}
-	return fallback
+	sort.Slice(names, func(i, j int) bool { return by[names[i]] > by[names[j]] })
+	reasons := make([]string, 0, len(names))
+	for _, name := range names {
+		reasons = append(reasons, fmt.Sprintf("%s %d", name, by[name]))
+	}
+	return fmt.Sprintf("%6d traces  %5d kept  %5d dropped  %4.1f%% of the bytes saved   lines kept: %s",
+		s.TracesReceived, s.TracesKept, s.TracesDropped, s.Saved*100, strings.Join(reasons, ", "))
+}
+
+func agentAddress() string { return env("STATS", "http://localhost:4318") }
+
+func runStats(ctx context.Context, args []string) error {
+	fs := newFlags("stats", "[flags]", "What the FeatureTrace Agent keeps and drops, a line per change, until stopped.")
+	base := fs.String("agent", agentAddress(), "the agent's address")
+	every := fs.Float64("interval", 2, "seconds between two looks")
+	if err := onlyFlags(fs, args); err != nil {
+		return err
+	}
+	client := newClient(3 * time.Second)
+	last := ""
+	for {
+		stats, err := readStats(client, *base)
+		now := stats.String()
+		if err != nil {
+			now = "no answer from the agent: " + err.Error()
+		}
+		if now != last {
+			fmt.Println(now)
+			last = now
+		}
+		if !pause(ctx, time.Duration(*every*float64(time.Second))) {
+			return nil
+		}
+	}
 }

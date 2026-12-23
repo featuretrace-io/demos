@@ -50,6 +50,39 @@ data:
     # featuretrace.endpoint and api_key come from the Secret
     # featuretrace-agent, which k8s/up.sh makes from .env.
 
+    metrics:
+      scrape:
+        - job: postgres
+          targets: ["postgres-exporter:9187"]
+        - job: valkey
+          targets: ["cache:9121"]
+
+    # The rules of ../feature-trace/featuretrace-agent.yaml, where they are
+    # explained.
+    features:
+      rules:
+        # A job on a clock, in code that was never changed for FeatureTrace.
+        - name: restock-job
+          feature: restock
+          match: { job.name: restock }
+        # Requests that died at the door: the service that knows the feature is
+        # down, and never saw them.
+        - name: checkout-route
+          feature: checkout
+          match: { service.name: storefront, http.method: POST, http.route: /api/orders }
+        - name: orders-route
+          feature: orders
+          match: { service.name: storefront, http.route: /api/orders }
+        - name: cart-route
+          feature: cart
+          match: { service.name: storefront, http.route: /api/cart }
+        - name: catalog-route
+          feature: catalog
+          match: { service.name: storefront, http.route: /api/books }
+        - name: account-route
+          feature: account
+          match: { service.name: storefront, http.route: /api/sessions }
+
     decision_wait: 30s
     finish_grace: 1s
 
@@ -64,6 +97,11 @@ data:
         type: attribute
         key: featuretrace.feature
         values: ["checkout"]
+      # Everything a gold reader does, whatever the feature. Any attribute works.
+      - name: gold-readers
+        type: attribute
+        key: customer.tier
+        values: ["gold"]
       - name: rest
         type: sample
         rate: 0.05

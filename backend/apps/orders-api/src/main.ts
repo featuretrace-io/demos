@@ -1,12 +1,4 @@
-import { NestFactory } from '@nestjs/core';
-import { JsonLogger, instrument } from '@featuretrace/sdk';
+import { serve } from '@shop/kit';
 import { AppModule } from './app.module';
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule, { logger: new JsonLogger('orders-api') });
-  instrument(app);
-  app.enableShutdownHooks();
-  await app.listen(process.env.PORT ?? 3000);
-}
-
-bootstrap();
+void serve('orders-api', AppModule);

@@ -29,15 +29,13 @@ fi
 : "${FEATURETRACE_API_KEY:?set FEATURETRACE_API_KEY in .env (see .env.example)}"
 endpoint="${FEATURETRACE_ENDPOINT:-$FEATURETRACE_TENANT.ingest.featuretrace.io:443}"
 
-docker compose build
+docker compose --profile traffic build
 
-images=(
-  featuretrace-demo/storefront:local
-  featuretrace-demo/catalog-api:local
-  featuretrace-demo/orders-api:local
-  featuretrace-demo/payments-api:local
-  featuretrace-demo/inventory-api:local
-)
+images=()
+for name in storefront catalog-api orders-api accounts-api cart-api inventory-api \
+  payments-api recommendations-api fulfilment-worker traffic; do
+  images+=("featuretrace-demo/$name:local")
+done
 # The agent image is public (ghcr.io); the nodes pull it themselves.
 
 case "$loader" in
@@ -63,14 +61,17 @@ kubectl -n featuretrace-demo create secret generic featuretrace-agent \
   --from-literal=endpoint="$endpoint" \
   --from-literal=api-key="$FEATURETRACE_API_KEY" \
   --dry-run=client -o yaml | kubectl apply -f -
+kubectl -n featuretrace-demo create configmap storefront \
+  --from-literal=FEATURETRACE_DASHBOARD_URL="${FEATURETRACE_DASHBOARD_URL:-https://dashboard.featuretrace.io/$FEATURETRACE_TENANT}" \
+  --dry-run=client -o yaml | kubectl apply -f -
 kubectl apply -k "$root/k8s"
 kubectl -n featuretrace-demo rollout restart daemonset/featuretrace-agent
-kubectl -n featuretrace-demo rollout status deploy/catalog-api --timeout=180s
-kubectl -n featuretrace-demo rollout status deploy/orders-api --timeout=180s
-kubectl -n featuretrace-demo rollout status deploy/storefront --timeout=180s
 kubectl -n featuretrace-demo rollout status daemonset/featuretrace-agent --timeout=180s
+kubectl -n featuretrace-demo wait deploy --all --for=condition=Available --timeout=300s
 
 echo
 echo "The agent sends to $endpoint as tenant $FEATURETRACE_TENANT."
 echo "The shop and the agent's stats are inside the cluster. Forward them with:"
 echo "  $root/k8s/port-forward.sh"
+echo "Shoppers:"
+echo "  kubectl -n featuretrace-demo scale deploy/shoppers --replicas=1"

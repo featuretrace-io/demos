@@ -1,51 +1,146 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
-	"os"
-	"strings"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"sync"
+	"time"
 )
 
-func runTraffic(args []string) error {
-	fs := flag.NewFlagSet("traffic", flag.ExitOnError)
-	fs.Usage = func() {
-		fmt.Fprintf(os.Stderr, `usage: go run ./scripts traffic [flags]
+// mostInside caps the shoppers in the shop at once: during an outage they
+// wait, and new ones would pile up behind them.
+const mostInside = 600
 
-Browsing and search dominate. Checkout is rare, which is what makes tail
-sampling visible: most traces are dropped, and the checkout feature is kept.
+// profiles are visitors per minute. One makes about seven requests.
+var profiles = map[string]float64{"quiet": 30, "steady": 120, "stress": 480}
 
-`)
-		fs.PrintDefaults()
+type crowd struct {
+	shop      *shop
+	perMinute float64
+	forever   bool // with busy and quiet hours, each lasting minutes
+	report    *report
+}
+
+func (c *crowd) rate(after time.Duration) float64 {
+	if !c.forever {
+		return c.perMinute
 	}
-	base := fs.String("base", env("BASE", "http://localhost:8080"), "shop origin")
-	profile := fs.String("profile", "steady", "steady or stress")
-	seconds := fs.Float64("seconds", -1, "how long to run; the profile picks the default")
-	browse := fs.Float64("browse", -1, "catalog requests per second")
-	search := fs.Float64("search", -1, "search requests per second")
-	checkout := fs.Float64("checkout", -1, "checkout requests per second")
-	fs.Parse(args)
+	return c.perMinute * (1 + 0.45*math.Sin(2*math.Pi*after.Minutes()/40))
+}
 
-	var defaults [4]float64
-	switch *profile {
-	case "steady":
-		defaults = [4]float64{30, 20, 6, 1}
-	case "stress":
-		defaults = [4]float64{60, 50, 20, 3}
-	default:
-		return fmt.Errorf("profile must be steady or stress")
-	}
-	rates := [4]*float64{seconds, browse, search, checkout}
-	for i, value := range rates {
-		if *value < 0 {
-			*value = defaults[i]
-		}
-	}
-
-	stats, err := runLoad(strings.TrimRight(*base, "/"), *seconds, *browse, *search, *checkout)
+// run lets shoppers in until ctx is done, then waits for them to leave.
+func (c *crowd) run(ctx context.Context) error {
+	catalog, err := c.shop.books()
 	if err != nil {
 		return err
 	}
-	printDone(stats)
+	var inside sync.WaitGroup
+	defer inside.Wait()
+	door := make(chan struct{}, mostInside)
+
+	// The back office wants its sales report every minute.
+	inside.Add(1)
+	go func() {
+		defer inside.Done()
+		office := newVisitor(ctx, c.shop, c.report, catalog)
+		for office.think(8, 12) {
+			office.do("reports", http.MethodGet, "/api/reports/sales", nil, nil)
+			office.think(45, 50)
+		}
+	}()
+
+	start := time.Now()
+	for {
+		// Arrivals nobody arranged: the gaps are exponential.
+		gap := time.Duration(rand.ExpFloat64() / c.rate(time.Since(start)) * float64(time.Minute))
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(gap):
+		}
+		select {
+		case door <- struct{}{}:
+			inside.Add(1)
+			go func() {
+				defer inside.Done()
+				defer func() { <-door }()
+				newVisitor(ctx, c.shop, c.report, catalog).comeIn()
+			}()
+		default: // full
+		}
+	}
+}
+
+// watch runs the crowd and prints a line now and then.
+func (c *crowd) watch(ctx context.Context) error {
+	every := 5 * time.Second
+	if c.forever {
+		every = time.Minute
+	}
+	start := time.Now()
+	done := make(chan error, 1)
+	go func() { done <- c.run(ctx) }()
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			fmt.Println(c.report.line(time.Since(start)))
+		}
+	}
+}
+
+// crowdFlags are the ones traffic and incident share.
+func crowdFlags(fs *flag.FlagSet, seconds float64) func() (*crowd, float64, error) {
+	base := fs.String("base", env("BASE", "http://localhost:"+env("DEMO_SHOP_PORT", "8080")), "the shop's address")
+	profile := fs.String("profile", "steady", "how busy: quiet, steady or stress")
+	visitors := fs.Float64("visitors", 0, "visitors per minute, instead of a profile")
+	length := fs.Float64("seconds", seconds, "how long; 0 is until stopped")
+	return func() (*crowd, float64, error) {
+		perMinute, ok := profiles[*profile]
+		if !ok {
+			return nil, 0, fmt.Errorf("profile is quiet, steady or stress, not %q", *profile)
+		}
+		if *visitors > 0 {
+			perMinute = *visitors
+		}
+		return &crowd{shop: openShop(*base), perMinute: perMinute, forever: *length <= 0, report: newReport()}, *length, nil
+	}
+}
+
+// lasting is ctx for that many seconds, or for as long as it goes.
+func lasting(ctx context.Context, seconds float64) (context.Context, context.CancelFunc) {
+	if seconds <= 0 {
+		return context.WithCancel(ctx)
+	}
+	return context.WithTimeout(ctx, time.Duration(seconds*float64(time.Second)))
+}
+
+func runTraffic(ctx context.Context, args []string) error {
+	fs := newFlags("traffic", "[flags]", `Shoppers walk in, each with a session and a pace of their own. Most look and
+leave; some search, sign in, fill a cart, pay with a card that may be refused,
+follow their parcel, ask for the money back or write a review. The back office
+runs a long report every minute.`)
+	open := crowdFlags(fs, 60)
+	if err := onlyFlags(fs, args); err != nil {
+		return err
+	}
+	c, seconds, err := open()
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%.0f visitors a minute → %s\n", c.perMinute, c.shop.base)
+	ctx, stop := lasting(ctx, seconds)
+	defer stop()
+	if err := c.watch(ctx); err != nil {
+		return err
+	}
+	c.report.print(c.shop.dashboard())
 	return nil
 }

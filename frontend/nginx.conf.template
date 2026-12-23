@@ -1,7 +1,21 @@
-# Serves the React build and proxies /api/* to the shop.
-# API requests are logged as JSON lines the FeatureTrace agent can parse,
-# carrying the trace id and feature the caller sent.
-# ${NGINX_LOCAL_RESOLVERS} is filled in by the nginx image at startup.
+# Serves the React build and proxies /api/* to the shop's services.
+#
+# nginx has no FeatureTrace SDK. Its own OpenTelemetry module opens the trace
+# here, at the door, and sends its spans to the agent over OTLP/gRPC; the
+# services join through the traceparent header. Its log lines are JSON with
+# the same trace id, so the agent judges both together.
+#
+# The nginx image fills in ${...} at startup.
+
+otel_exporter {
+  endpoint ${OTEL_AGENT_GRPC};
+  # The agent decides a trace once it has been quiet for a second: the span
+  # must be there by then.
+  interval 500ms;
+}
+otel_service_name storefront;
+otel_resource_attr service.version "${STOREFRONT_VERSION}";
+otel_resource_attr deployment.environment.name demo;
 
 map $status $ft_level {
   ~^5     error;
@@ -11,10 +25,13 @@ map $status $ft_level {
 
 # No timestamp field: $time_iso8601 only has second precision, so the agent
 # falls back to the runtime's nanosecond log timestamp instead.
+# No feature either: nginx does not know it. The service behind it does, and
+# the agent copies it onto every record of the trace.
 log_format featuretrace escape=json
   '{"level":"$ft_level","service":"storefront",'
   '"message":"$request_method $request_uri $status",'
-  '"trace_id":"$http_x_trace_id","feature":"$http_x_feature",'
+  '"trace_id":"$otel_trace_id","span_id":"$otel_span_id",'
+  '"session.id":"$http_x_session_id",'
   '"status":"$status","request_time":"$request_time","upstream":"$upstream_addr"}';
 
 server {
@@ -24,42 +41,61 @@ server {
   client_max_body_size 1m;
 
   # Re-resolve service names so a restarted backend is picked up.
-  resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
+  resolver ${NGINX_LOCAL_RESOLVERS} valid=5s ipv6=off;
 
   access_log off;
 
+  # Where the shop's links to FeatureTrace lead.
+  location = /config.json {
+    default_type application/json;
+    add_header cache-control no-store;
+    return 200 '{"dashboard":"${FEATURETRACE_DASHBOARD_URL}"}';
+  }
+
+  location /api/ {
+    return 404;
+  }
+
   location /api/books {
-    access_log /dev/stdout featuretrace;
-    set $upstream http://catalog-api:3000;
-    rewrite ^/api/(.*)$ /$1 break;
-    proxy_pass $upstream;
+    set $upstream http://catalog-api${SERVICE_SUFFIX}:3000;
+    otel_span_name "$request_method /api/books";
+    include /etc/nginx/shop-proxy.conf;
+  }
+
+  location /api/cart {
+    set $upstream http://cart-api${SERVICE_SUFFIX}:3000;
+    otel_span_name "$request_method /api/cart";
+    include /etc/nginx/shop-proxy.conf;
+  }
+
+  location /api/sessions {
+    set $upstream http://accounts-api${SERVICE_SUFFIX}:3000;
+    otel_span_name "$request_method /api/sessions";
+    include /etc/nginx/shop-proxy.conf;
   }
 
   location /api/orders {
-    access_log /dev/stdout featuretrace;
-    set $upstream http://orders-api:3000;
-    rewrite ^/api/(.*)$ /$1 break;
+    set $upstream http://orders-api${SERVICE_SUFFIX}:3000;
+    otel_span_name "$request_method /api/orders";
+    include /etc/nginx/shop-proxy.conf;
+  }
+
+  location /api/reports {
+    set $upstream http://orders-api${SERVICE_SUFFIX}:3000;
+    otel_span_name "$request_method /api/reports";
+    include /etc/nginx/shop-proxy.conf;
+  }
+
+  # The incident buttons and the load script: which service, in the path.
+  location ~ ^/api/chaos/(?<faulty>accounts|cart|catalog|inventory|payments|recommendations)$ {
+    set $upstream http://$faulty-api${SERVICE_SUFFIX}:3000;
+    rewrite ^ /chaos break;
     proxy_pass $upstream;
   }
 
-  location /api/chaos/payments {
-    access_log /dev/stdout featuretrace;
-    set $upstream http://payments-api:3000;
-    rewrite ^/api/chaos/payments/?$ /chaos break;
-    proxy_pass $upstream;
-  }
-
-  location /api/chaos/inventory {
-    access_log /dev/stdout featuretrace;
-    set $upstream http://inventory-api:3000;
-    rewrite ^/api/chaos/inventory/?$ /chaos break;
-    proxy_pass $upstream;
-  }
-
-  location /api/chaos/catalog {
-    access_log /dev/stdout featuretrace;
-    set $upstream http://catalog-api:3000;
-    rewrite ^/api/chaos/catalog/?$ /chaos break;
+  location = /api/chaos/fulfilment {
+    set $upstream http://fulfilment-worker${SERVICE_SUFFIX}:3000;
+    rewrite ^ /chaos break;
     proxy_pass $upstream;
   }
 

@@ -1,11 +1,11 @@
-# Northline Books: a checkout that fans out across catalog, inventory, and
-# payments. This file runs only the shop and the FeatureTrace Agent beside it,
-# as a customer would: the agent tail-filters the shop's container logs and
-# the services' spans (OTLP), and sends what the policy keeps to a
-# FeatureTrace tenant, with that tenant's ingest API key.
+# Northline Books: a shop of nine services in four languages, and the
+# FeatureTrace Agent beside it. This file runs only that, as a customer would:
+# the agent collects the shop's spans, logs and metrics, and sends what the
+# policy keeps to a FeatureTrace tenant, with that tenant's ingest API key.
 #
 #   cp .env.example .env        # your tenant and API key (or scripts/local-env.sh)
-#   docker compose up --build
+#   docker compose up --build -d
+#   docker compose --profile traffic up -d    # with shoppers, day and night
 #
 # Everything comes from public registries: the agent image from ghcr.io, the
 # SDKs from npm (@featuretrace/sdk) and the Go module proxy (featuretrace.io/sdk).
@@ -16,130 +16,196 @@
 name: featuretrace-demo
 
 # Containers with this label are tailed by FeatureTrace Agent; everything else is ignored.
-x-traced: &traced
+x-tailed: &tailed
   labels:
     - featuretrace.io/enabled=true
-  logging:
+  logging: &json-logs
     driver: json-file # FeatureTrace Agent reads Docker's JSON log files
     options:
       max-size: 10m
       max-file: "3"
   restart: unless-stopped
 
-x-http-health: &http-health
+x-health: &health
   test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/health"]
   interval: 5s
   timeout: 3s
   retries: 20
 
-services:
-  # ── Shop (observed) ───────────────────────────────────────────────
+# The FeatureTrace SDKs send spans and metrics to the agent over OTLP/HTTP,
+# judged together with the container's log lines.
+x-sdk-env: &sdk-env
+  PORT: "3000"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+  CACHE_ADDR: cache:6379
+  ACCOUNTS_API_URL: http://accounts-api:3000
+  CART_API_URL: http://cart-api:3000
+  CATALOG_API_URL: http://catalog-api:3000
+  INVENTORY_API_URL: http://inventory-api:3000
+  PAYMENTS_API_URL: http://payments-api:3000
+  RECOMMENDATIONS_API_URL: http://recommendations-api:3000
 
+# The Python services have no FeatureTrace SDK and no label: OpenTelemetry's
+# own agent sends their spans, metrics and logs over OTLP/gRPC.
+x-otel-env: &otel-env
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4317
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+  OTEL_SEMCONV_STABILITY_OPT_IN: http
+  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: health,chaos
+  OTEL_BSP_SCHEDULE_DELAY: "500"
+  OTEL_BLRP_SCHEDULE_DELAY: "500"
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
+  CACHE_ADDR: cache:6379
+  ORDERS_API_URL: http://orders-api:3000
+  INVENTORY_API_URL: http://inventory-api:3000
+
+x-python-health: &python-health
+  test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:3000/health', timeout=2)"]
+  interval: 5s
+  timeout: 3s
+  retries: 20
+
+services:
+  # ── The shop ──────────────────────────────────────────────────────
+  #
+  # OTEL_RESOURCE_ATTRIBUTES carries the version FeatureTrace sees. Another
+  # version is a deploy: ./demo deploy, or change it in .env and start the
+  # service again.
+
+  # nginx: the page, and the door to the APIs. Opens every trace.
   storefront:
-    <<: *traced
+    <<: *tailed
     image: featuretrace-demo/storefront:local
     build: ./frontend
     ports:
       - "${DEMO_SHOP_PORT:-8080}:80"
-    depends_on:
-      orders-api:
-        condition: service_healthy
-      catalog-api:
-        condition: service_healthy
-
-  catalog-api:
-    <<: *traced
-    image: featuretrace-demo/catalog-api:local
-    build:
-      context: ./backend
-      args:
-        APP: catalog-api
     environment:
-      PORT: "3000"
-      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
-      # judged together with the container's log lines.
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
-      # The version FeatureTrace sees: change it and restart the service to
-      # ship a deploy.
+      OTEL_AGENT_GRPC: featuretrace-agent:4317
+      STOREFRONT_VERSION: ${STOREFRONT_VERSION:-1.0.0}
+      FEATURETRACE_DASHBOARD_URL: ${FEATURETRACE_DASHBOARD_URL:-https://dashboard.featuretrace.io/${FEATURETRACE_TENANT}}
+    depends_on:
+      catalog-api: { condition: service_healthy }
+      accounts-api: { condition: service_healthy }
+      cart-api: { condition: service_healthy }
+      orders-api: { condition: service_healthy }
+
+  # Node (Nest), @featuretrace/sdk: books, search, reviews.
+  catalog-api:
+    <<: *tailed
+    image: featuretrace-demo/catalog-api:local
+    build: { context: ./backend, args: { APP: catalog-api } }
+    environment:
+      <<: *sdk-env
       OTEL_RESOURCE_ATTRIBUTES: service.version=${CATALOG_API_VERSION:-1.4.0},deployment.environment.name=demo
       DATABASE_URL: postgres://demo:demo@postgres:5432/catalog
-    healthcheck: *http-health
+    healthcheck: *health
     depends_on:
-      postgres:
-        condition: service_healthy
-      featuretrace-agent:
-        condition: service_started
+      postgres: { condition: service_healthy }
+      cache: { condition: service_healthy }
 
+  # Node (Nest), @featuretrace/sdk: checkout, orders, refunds, the sales report.
   orders-api:
-    <<: *traced
+    <<: *tailed
     image: featuretrace-demo/orders-api:local
-    build:
-      context: ./backend
-      args:
-        APP: orders-api
+    build: { context: ./backend, args: { APP: orders-api } }
     environment:
-      PORT: "3000"
-      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
-      # judged together with the container's log lines.
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
-      # The version FeatureTrace sees: change it and restart the service to
-      # ship a deploy.
+      <<: *sdk-env
       OTEL_RESOURCE_ATTRIBUTES: service.version=${ORDERS_API_VERSION:-3.2.0},deployment.environment.name=demo
       DATABASE_URL: postgres://demo:demo@postgres:5432/orders
-      CATALOG_API_URL: http://catalog-api:3000
-      INVENTORY_API_URL: http://inventory-api:3000
-      PAYMENTS_API_URL: http://payments-api:3000
-    healthcheck: *http-health
+    healthcheck: *health
     depends_on:
-      postgres:
-        condition: service_healthy
-      catalog-api:
-        condition: service_healthy
-      inventory-api:
-        condition: service_healthy
-      payments-api:
-        condition: service_healthy
+      postgres: { condition: service_healthy }
+      cache: { condition: service_healthy }
 
+  # Go, featuretrace.io/sdk: sign-in and sessions.
+  accounts-api:
+    <<: *tailed
+    image: featuretrace-demo/accounts-api:local
+    build: { context: ./go-services, args: { APP: accounts-api } }
+    environment:
+      <<: *sdk-env
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${ACCOUNTS_API_VERSION:-1.2.0},deployment.environment.name=demo
+    healthcheck: *health
+    depends_on:
+      cache: { condition: service_healthy }
+
+  # Go, featuretrace.io/sdk: shopping carts.
+  cart-api:
+    <<: *tailed
+    image: featuretrace-demo/cart-api:local
+    build: { context: ./go-services, args: { APP: cart-api } }
+    environment:
+      <<: *sdk-env
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${CART_API_VERSION:-1.0.0},deployment.environment.name=demo
+    healthcheck: *health
+    depends_on:
+      cache: { condition: service_healthy }
+
+  # Go, featuretrace.io/sdk: stock, in memory.
   inventory-api:
-    <<: *traced
+    <<: *tailed
     image: featuretrace-demo/inventory-api:local
-    build: ./inventory-api
+    build: { context: ./go-services, args: { APP: inventory-api } }
     environment:
-      PORT: "3000"
-      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
-      # judged together with the container's log lines.
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
-      # The version FeatureTrace sees: change it and restart the service to
-      # ship a deploy.
+      <<: *sdk-env
       OTEL_RESOURCE_ATTRIBUTES: service.version=${INVENTORY_API_VERSION:-1.1.0},deployment.environment.name=demo
-      CATALOG_API_URL: http://catalog-api:3000
-    healthcheck: *http-health
+    healthcheck: *health
     depends_on:
-      catalog-api:
-        condition: service_healthy
-      featuretrace-agent:
-        condition: service_started
+      catalog-api: { condition: service_healthy }
 
+  # Go, featuretrace.io/sdk: cards, risk rules, refunds.
   payments-api:
-    <<: *traced
+    <<: *tailed
     image: featuretrace-demo/payments-api:local
-    build: ./payments-api
+    build: { context: ./go-services, args: { APP: payments-api } }
     environment:
-      PORT: "3000"
-      # Spans (one per request and per call) to the agent's OTLP/HTTP port,
-      # judged together with the container's log lines.
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
-      # The version FeatureTrace sees: change it and restart the service to
-      # ship a deploy (PAYMENTS_API_VERSION=2.4.1 docker compose up -d payments-api).
+      <<: *sdk-env
       OTEL_RESOURCE_ATTRIBUTES: service.version=${PAYMENTS_API_VERSION:-2.4.0},deployment.environment.name=demo
-    healthcheck: *http-health
+    healthcheck: *health
     depends_on:
-      featuretrace-agent:
-        condition: service_started
+      featuretrace-agent: { condition: service_started }
+
+  # Python, plain OpenTelemetry: what to read next. Its feature is a resource
+  # attribute: no code names it.
+  recommendations-api:
+    image: featuretrace-demo/recommendations-api:local
+    build: { context: ./python-services, args: { APP: recommendations } }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: recommendations-api
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${RECOMMENDATIONS_API_VERSION:-0.9.0},deployment.environment.name=demo,featuretrace.feature=recommendations
+    healthcheck: *python-health
+    logging: *json-logs
+    restart: unless-stopped
+    depends_on:
+      cache: { condition: service_healthy }
+
+  # Python, plain OpenTelemetry: ships paid orders from a queue, and refills
+  # the shelves on a clock.
+  fulfilment-worker:
+    image: featuretrace-demo/fulfilment-worker:local
+    build: { context: ./python-services, args: { APP: fulfilment } }
+    environment:
+      <<: *otel-env
+      OTEL_SERVICE_NAME: fulfilment-worker
+      OTEL_RESOURCE_ATTRIBUTES: service.version=${FULFILMENT_WORKER_VERSION:-1.3.0},deployment.environment.name=demo
+    healthcheck: *python-health
+    logging: *json-logs
+    restart: unless-stopped
+    depends_on:
+      cache: { condition: service_healthy }
+
+  # ── What the shop stores ──────────────────────────────────────────
 
   postgres:
-    <<: *traced
+    <<: *tailed
     image: postgres:17-alpine
+    # A slow query is a log line.
+    command: ["postgres", "-c", "log_min_duration_statement=250"]
     environment:
       POSTGRES_USER: demo
       POSTGRES_PASSWORD: demo
@@ -147,17 +213,75 @@ services:
       - ./postgres/init:/docker-entrypoint-initdb.d:ro
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "demo"]
+      # Over TCP: the server that runs ./postgres/init on the first start has
+      # only its socket, and is not the one to wait for.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "demo"]
       interval: 3s
       timeout: 3s
       retries: 20
     depends_on:
-      featuretrace-agent:
-        condition: service_started
+      featuretrace-agent: { condition: service_started }
 
-  # ── FeatureTrace Agent (observer, next to the shop) ─────────────
+  # Valkey (Redis): sessions, carts, the catalog cache, and the queue of paid
+  # orders. In memory only.
+  cache:
+    <<: *tailed
+    image: valkey/valkey:8-alpine
+    command: ["valkey-server", "--save", "", "--appendonly", "no", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    depends_on:
+      featuretrace-agent: { condition: service_started }
+
+  # Prometheus endpoints of both, which the agent reads every 15 seconds.
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.18.1
+    command: ["--disable-settings-metrics", "--no-collector.wal", "--no-collector.roles", "--no-collector.replication_slot"]
+    environment:
+      DATA_SOURCE_NAME: postgresql://demo:demo@postgres:5432/postgres?sslmode=disable
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  cache-exporter:
+    image: oliver006/redis_exporter:v1.80.0-alpine
+    environment:
+      REDIS_ADDR: redis://cache:6379
+      REDIS_EXPORTER_EXCLUDE_LATENCY_HISTOGRAM_METRICS: "true"
+      REDIS_EXPORTER_CHECK_SINGLE_STREAMS: orders.paid
+    restart: unless-stopped
+    depends_on:
+      cache: { condition: service_healthy }
+
+  # ── Shoppers (docker compose --profile traffic up -d) ─────────────
   #
-  #   container logs ──▶ featuretrace-agent ──gRPC + API key──▶ <tenant>.ingest.<domain>
+  # The program behind ./demo, without the parts that need Docker.
+
+  traffic:
+    profiles: [traffic]
+    image: featuretrace-demo/traffic:local
+    build: ./scripts
+    environment:
+      BASE: http://storefront
+      STATS: http://featuretrace-agent:4318
+      # For ./demo verify and dashboards on a machine without Go.
+      FEATURETRACE_TENANT: ${FEATURETRACE_TENANT}
+      FEATURETRACE_ENDPOINT: ${FEATURETRACE_ENDPOINT:-}
+      FEATURETRACE_READ_KEY: ${FEATURETRACE_READ_KEY:-}
+    command: ["traffic", "-seconds", "0", "-profile", "${TRAFFIC_PROFILE:-steady}"]
+    extra_hosts:
+      # As for the agent below: a FeatureTrace on this machine.
+      - "${FEATURETRACE_TENANT}.api.localhost:host-gateway"
+    restart: unless-stopped
+    depends_on:
+      storefront: { condition: service_started }
+
+  # ── FeatureTrace Agent (observer, next to the shop) ───────────────
+  #
+  #   spans, logs, metrics ─▶ featuretrace-agent ─gRPC + API key─▶ <tenant>.ingest.<domain>
 
   featuretrace-agent:
     # The public agent image. FEATURETRACE_AGENT_IMAGE runs another build, for
@@ -172,6 +296,8 @@ services:
       # TLS on port 443; plain h2c on any other port (a local stack).
       FEATURETRACE_AGENT_ENDPOINT: ${FEATURETRACE_ENDPOINT:-${FEATURETRACE_TENANT:?set FEATURETRACE_TENANT in .env (see .env.example)}.ingest.featuretrace.io:443}
       FEATURETRACE_AGENT_API_KEY: ${FEATURETRACE_API_KEY:?set FEATURETRACE_API_KEY in .env (see .env.example)}
+      # Shown next to this agent on the Cut noise page.
+      FEATURETRACE_AGENT_LABELS: env=demo,runs-on=compose
     extra_hosts:
       # A local FeatureTrace (make dev in featuretrace.io): <tenant>.ingest.localhost
       # is Traefik on this machine. Unused when the endpoint is elsewhere.

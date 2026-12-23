@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Shoppers, incidents, deploys and checks for the shop: ./demo lists them.
+# Runs scripts/ with Go, or in a container on a machine without it.
+set -euo pipefail
+cd "$(dirname "$0")"
+if command -v go >/dev/null; then
+  mkdir -p scripts/.bin
+  (cd scripts && go build -o .bin/demo .)
+  exec scripts/.bin/demo "$@"
+fi
+echo "no Go on this machine: running in a container. deploy needs Go, and tour leaves its releases out" >&2
+exec docker compose run --rm --build --no-deps traffic "$@"

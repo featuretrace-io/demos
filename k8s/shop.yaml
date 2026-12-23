@@ -1,4 +1,53 @@
-# Shop services. Pods annotated featuretrace.io/enabled=true are tailed.
+# The shop: nine services, as in docker-compose.yaml. One Service and one
+# Deployment each, all alike; what differs is the version, what it waits for
+# and how it is watched:
+#
+#   featuretrace.io/enabled: "true"   the agent tails the pod's log lines
+#   without it (the Python services)  OpenTelemetry sends the log lines itself
+#
+# SERVICE_VERSION is the version FeatureTrace sees. A new one is a deploy:
+#
+#   kubectl -n featuretrace-demo set env deploy/payments-api SERVICE_VERSION=2.5.0
+
+# What every service is told: where the agent is (the Service sends to the one
+# on this node) and where the others are.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop
+  namespace: featuretrace-demo
+data:
+  PORT: "3000"
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4318
+  CACHE_ADDR: cache:6379
+  ACCOUNTS_API_URL: http://accounts-api:3000
+  CART_API_URL: http://cart-api:3000
+  CATALOG_API_URL: http://catalog-api:3000
+  INVENTORY_API_URL: http://inventory-api:3000
+  ORDERS_API_URL: http://orders-api:3000
+  PAYMENTS_API_URL: http://payments-api:3000
+  RECOMMENDATIONS_API_URL: http://recommendations-api:3000
+---
+# On top of it for the Python services: OpenTelemetry's own agent, over gRPC.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: shop-python
+  namespace: featuretrace-demo
+data:
+  OTEL_EXPORTER_OTLP_ENDPOINT: http://featuretrace-agent:4317
+  OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+  OTEL_TRACES_EXPORTER: otlp
+  OTEL_METRICS_EXPORTER: otlp
+  OTEL_LOGS_EXPORTER: otlp
+  OTEL_PYTHON_LOGGING_AUTO_INSTRUMENTATION_ENABLED: "true"
+  OTEL_SEMCONV_STABILITY_OPT_IN: http
+  OTEL_PYTHON_FASTAPI_EXCLUDED_URLS: health,chaos
+  OTEL_BSP_SCHEDULE_DELAY: "500"
+  OTEL_BLRP_SCHEDULE_DELAY: "500"
+  OTEL_METRIC_EXPORT_INTERVAL: "15000"
+---
+# Node, @featuretrace/sdk: books, search, reviews.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -19,9 +68,9 @@ spec:
         featuretrace.io/enabled: "true"
     spec:
       initContainers:
-        - name: wait-for-postgres
+        - name: wait
           image: busybox:1.36
-          command: ["sh", "-c", "until nc -z postgres 5432; do sleep 1; done"]
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z cache 6379; do sleep 1; done"]
       containers:
         - name: catalog-api
           image: featuretrace-demo/catalog-api:local
@@ -29,21 +78,21 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
           env:
-            - name: PORT
-              value: "3000"
-            # Spans to the agent on this node (the Service routes node-local).
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://featuretrace-agent:4318
-            # The version FeatureTrace sees; a new one is a deploy.
-            - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.version=1.4.0,deployment.environment.name=demo
+            - name: SERVICE_VERSION
+              value: "1.4.0"
             - name: DATABASE_URL
               value: postgres://demo:demo@postgres:5432/catalog
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
           readinessProbe:
             httpGet:
               path: /health
               port: http
+            periodSeconds: 5
           resources:
             requests:
               cpu: 20m
@@ -64,6 +113,265 @@ spec:
       port: 3000
       targetPort: http
 ---
+# Node, @featuretrace/sdk: checkout, orders, refunds, the sales report.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders-api
+  namespace: featuretrace-demo
+  labels:
+    app: orders-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: orders-api
+  template:
+    metadata:
+      labels:
+        app: orders-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z postgres 5432 && nc -z cache 6379; do sleep 1; done"]
+      containers:
+        - name: orders-api
+          image: featuretrace-demo/orders-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+          env:
+            - name: SERVICE_VERSION
+              value: "3.2.0"
+            - name: DATABASE_URL
+              value: postgres://demo:demo@postgres:5432/orders
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: orders-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: orders-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+# Go, featuretrace.io/sdk: sign-in and sessions.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: accounts-api
+  namespace: featuretrace-demo
+  labels:
+    app: accounts-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: accounts-api
+  template:
+    metadata:
+      labels:
+        app: accounts-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z cache 6379; do sleep 1; done"]
+      containers:
+        - name: accounts-api
+          image: featuretrace-demo/accounts-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+          env:
+            - name: SERVICE_VERSION
+              value: "1.2.0"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: accounts-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: accounts-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+# Go, featuretrace.io/sdk: shopping carts.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cart-api
+  namespace: featuretrace-demo
+  labels:
+    app: cart-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cart-api
+  template:
+    metadata:
+      labels:
+        app: cart-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z cache 6379; do sleep 1; done"]
+      containers:
+        - name: cart-api
+          image: featuretrace-demo/cart-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+          env:
+            - name: SERVICE_VERSION
+              value: "1.0.0"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cart-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: cart-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+# Go, featuretrace.io/sdk: stock, in memory. It learns the books from catalog-api.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: inventory-api
+  namespace: featuretrace-demo
+  labels:
+    app: inventory-api
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: inventory-api
+  template:
+    metadata:
+      labels:
+        app: inventory-api
+      annotations:
+        featuretrace.io/enabled: "true"
+    spec:
+      initContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z catalog-api 3000; do sleep 1; done"]
+      containers:
+        - name: inventory-api
+          image: featuretrace-demo/inventory-api:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+          env:
+            - name: SERVICE_VERSION
+              value: "1.1.0"
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-api
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: inventory-api
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+# Go, featuretrace.io/sdk: cards, risk rules, refunds.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -90,19 +398,19 @@ spec:
           ports:
             - name: http
               containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
           env:
-            - name: PORT
-              value: "3000"
-            # Spans to the agent on this node (the Service routes node-local).
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://featuretrace-agent:4318
-            # The version FeatureTrace sees; a new one is a deploy.
+            - name: SERVICE_VERSION
+              value: "2.4.0"
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.version=2.4.0,deployment.environment.name=demo
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
           readinessProbe:
             httpGet:
               path: /health
               port: http
+            periodSeconds: 5
           resources:
             requests:
               cpu: 10m
@@ -123,148 +431,139 @@ spec:
       port: 3000
       targetPort: http
 ---
+# Python, plain OpenTelemetry. Its feature is a resource attribute: no code names it.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: inventory-api
+  name: recommendations-api
   namespace: featuretrace-demo
   labels:
-    app: inventory-api
+    app: recommendations-api
 spec:
   replicas: 1
   selector:
     matchLabels:
-      app: inventory-api
+      app: recommendations-api
   template:
     metadata:
       labels:
-        app: inventory-api
-      annotations:
-        featuretrace.io/enabled: "true"
+        app: recommendations-api
     spec:
       initContainers:
-        - name: wait-for-catalog
+        - name: wait
           image: busybox:1.36
-          command: ["sh", "-c", "until nc -z catalog-api 3000; do sleep 1; done"]
+          command: ["sh", "-c", "until nc -z cache 6379; do sleep 1; done"]
       containers:
-        - name: inventory-api
-          image: featuretrace-demo/inventory-api:local
+        - name: recommendations-api
+          image: featuretrace-demo/recommendations-api:local
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
               containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+            - configMapRef:
+                name: shop-python
           env:
-            - name: PORT
-              value: "3000"
-            # Spans to the agent on this node (the Service routes node-local).
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://featuretrace-agent:4318
-            # The version FeatureTrace sees; a new one is a deploy.
+            - name: SERVICE_VERSION
+              value: "0.9.0"
+            - name: OTEL_SERVICE_NAME
+              value: recommendations-api
             - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.version=1.1.0,deployment.environment.name=demo
-            - name: CATALOG_API_URL
-              value: http://catalog-api:3000
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo,featuretrace.feature=recommendations
           readinessProbe:
             httpGet:
               path: /health
               port: http
-            # Startup loads the catalog, which can take a few seconds.
-            failureThreshold: 12
             periodSeconds: 5
           resources:
             requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              memory: 64Mi
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: inventory-api
-  namespace: featuretrace-demo
-spec:
-  selector:
-    app: inventory-api
-  ports:
-    - name: http
-      port: 3000
-      targetPort: http
----
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: orders-api
-  namespace: featuretrace-demo
-  labels:
-    app: orders-api
-spec:
-  replicas: 1
-  selector:
-    matchLabels:
-      app: orders-api
-  template:
-    metadata:
-      labels:
-        app: orders-api
-      annotations:
-        featuretrace.io/enabled: "true"
-    spec:
-      initContainers:
-        - name: wait-for-deps
-          image: busybox:1.36
-          command:
-            - sh
-            - -c
-            - until nc -z postgres 5432 && nc -z catalog-api 3000 && nc -z inventory-api 3000 && nc -z payments-api 3000; do sleep 1; done
-      containers:
-        - name: orders-api
-          image: featuretrace-demo/orders-api:local
-          imagePullPolicy: IfNotPresent
-          ports:
-            - name: http
-              containerPort: 3000
-          env:
-            - name: PORT
-              value: "3000"
-            # Spans to the agent on this node (the Service routes node-local).
-            - name: OTEL_EXPORTER_OTLP_ENDPOINT
-              value: http://featuretrace-agent:4318
-            # The version FeatureTrace sees; a new one is a deploy.
-            - name: OTEL_RESOURCE_ATTRIBUTES
-              value: service.version=3.2.0,deployment.environment.name=demo
-            - name: DATABASE_URL
-              value: postgres://demo:demo@postgres:5432/orders
-            - name: CATALOG_API_URL
-              value: http://catalog-api:3000
-            - name: INVENTORY_API_URL
-              value: http://inventory-api:3000
-            - name: PAYMENTS_API_URL
-              value: http://payments-api:3000
-          readinessProbe:
-            httpGet:
-              path: /health
-              port: http
-          resources:
-            requests:
               cpu: 20m
-              memory: 64Mi
+              memory: 96Mi
             limits:
               memory: 256Mi
 ---
 apiVersion: v1
 kind: Service
 metadata:
-  name: orders-api
+  name: recommendations-api
   namespace: featuretrace-demo
 spec:
   selector:
-    app: orders-api
+    app: recommendations-api
   ports:
     - name: http
       port: 3000
       targetPort: http
 ---
+# Python, plain OpenTelemetry: ships paid orders from a queue, refills the shelves.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fulfilment-worker
+  namespace: featuretrace-demo
+  labels:
+    app: fulfilment-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: fulfilment-worker
+  template:
+    metadata:
+      labels:
+        app: fulfilment-worker
+    spec:
+      initContainers:
+        - name: wait
+          image: busybox:1.36
+          command: ["sh", "-c", "until nc -z cache 6379; do sleep 1; done"]
+      containers:
+        - name: fulfilment-worker
+          image: featuretrace-demo/fulfilment-worker:local
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 3000
+          envFrom:
+            - configMapRef:
+                name: shop
+            - configMapRef:
+                name: shop-python
+          env:
+            - name: SERVICE_VERSION
+              value: "1.3.0"
+            - name: OTEL_SERVICE_NAME
+              value: fulfilment-worker
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: service.version=$(SERVICE_VERSION),deployment.environment.name=demo
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 20m
+              memory: 96Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fulfilment-worker
+  namespace: featuretrace-demo
+spec:
+  selector:
+    app: fulfilment-worker
+  ports:
+    - name: http
+      port: 3000
+      targetPort: http
+---
+# nginx: the page, and the door to the APIs. Opens every trace.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -284,10 +583,6 @@ spec:
       annotations:
         featuretrace.io/enabled: "true"
     spec:
-      initContainers:
-        - name: wait-for-apis
-          image: busybox:1.36
-          command: ["sh", "-c", "until nc -z orders-api 3000 && nc -z catalog-api 3000; do sleep 1; done"]
       containers:
         - name: storefront
           image: featuretrace-demo/storefront:local
@@ -295,10 +590,24 @@ spec:
           ports:
             - name: http
               containerPort: 80
+          # FEATURETRACE_DASHBOARD_URL, from .env through k8s/up.sh.
+          envFrom:
+            - configMapRef:
+                name: storefront
+                optional: true
+          env:
+            - name: STOREFRONT_VERSION
+              value: "1.0.0"
+            - name: OTEL_AGENT_GRPC
+              value: featuretrace-agent:4317
+            # nginx's own resolver knows whole names only.
+            - name: SERVICE_SUFFIX
+              value: .featuretrace-demo.svc.cluster.local
           readinessProbe:
             httpGet:
               path: /
               port: http
+            periodSeconds: 5
           resources:
             requests:
               cpu: 10m
@@ -318,3 +627,38 @@ spec:
     - name: http
       port: 80
       targetPort: http
+---
+# Shoppers, day and night, once they are let in:
+#
+#   kubectl -n featuretrace-demo scale deploy/shoppers --replicas=1
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shoppers
+  namespace: featuretrace-demo
+  labels:
+    app: shoppers
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      app: shoppers
+  template:
+    metadata:
+      labels:
+        app: shoppers
+    spec:
+      containers:
+        - name: shoppers
+          image: featuretrace-demo/traffic:local
+          imagePullPolicy: IfNotPresent
+          args: ["traffic", "-seconds", "0"]
+          env:
+            - name: BASE
+              value: http://storefront
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 128Mi

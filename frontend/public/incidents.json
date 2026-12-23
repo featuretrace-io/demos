@@ -1,0 +1,110 @@
+[
+  {
+    "id": "payment-outage",
+    "title": "Payments are down",
+    "service": "payments",
+    "fault": { "mode": "outage", "share": 1 },
+    "what": "The acquirer answers nothing: every charge ends in a 500.",
+    "look": "checkout is red, and checkout.payment is the part to blame.",
+    "page": "/features/checkout"
+  },
+  {
+    "id": "amex-outage",
+    "title": "Only Amex fails",
+    "service": "payments",
+    "fault": { "mode": "outage", "share": 1, "only": "amex" },
+    "what": "One card brand of the three fails. The averages hardly move.",
+    "look": "payments.charges by brand and outcome: failed is all amex.",
+    "page": "/metrics?metric=payments.charges&agg=sum&by=brand&by=outcome"
+  },
+  {
+    "id": "card-declines",
+    "title": "Cards are declined",
+    "service": "payments",
+    "fault": { "mode": "decline", "share": 0.7 },
+    "what": "Most cards come back declined, a 402: refused, and nothing is broken.",
+    "look": "checkout.failures by step. The error rate of checkout stays at zero.",
+    "page": "/metrics?metric=checkout.failures&agg=sum&by=step"
+  },
+  {
+    "id": "slow-acquirer",
+    "title": "Payments are slow",
+    "service": "payments",
+    "fault": { "mode": "slow", "share": 1 },
+    "what": "Every authorization takes over a second.",
+    "look": "The p95 of checkout. In a trace, the long bar is the authorize span.",
+    "page": "/features/checkout.payment"
+  },
+  {
+    "id": "stock-contention",
+    "title": "Stock is contended",
+    "service": "inventory",
+    "fault": { "mode": "contention", "share": 0.8 },
+    "what": "Reservations fail on a lock: 409, and the card is never charged.",
+    "look": "Traces of checkout end at checkout.stock, before payments.",
+    "page": "/features/checkout.stock"
+  },
+  {
+    "id": "warehouse-down",
+    "title": "The warehouse is down",
+    "service": "inventory",
+    "fault": { "mode": "outage", "share": 1 },
+    "what": "Reservations end in a 500. Book pages hide the stock and carry on.",
+    "look": "checkout is red and catalog.book is not, with the same service behind both.",
+    "page": "/services/inventory-api"
+  },
+  {
+    "id": "slow-search",
+    "title": "Search is slow",
+    "service": "catalog",
+    "fault": { "mode": "slow", "share": 1 },
+    "what": "Every search takes over a second.",
+    "look": "The slow rule keeps every one of them. Healthy searches stay sampled.",
+    "page": "/features/catalog.search"
+  },
+  {
+    "id": "broken-recommendations",
+    "title": "Recommendations crash",
+    "service": "recommendations",
+    "fault": { "mode": "broken", "share": 1 },
+    "what": "A Python TypeError. Readers see the plain shelf instead, and notice nothing.",
+    "look": "One new error signature with its stack, from plain OpenTelemetry.",
+    "page": "/errors"
+  },
+  {
+    "id": "carrier-down",
+    "title": "A carrier is down",
+    "service": "fulfilment",
+    "fault": { "mode": "carrier-down", "share": 1, "only": "swiftbox" },
+    "what": "Checkout answers 201. Seconds later, the parcel has no carrier.",
+    "look": "fulfilment is red and checkout is green, in one and the same trace.",
+    "page": "/features/fulfilment"
+  },
+  {
+    "id": "stuck-queue",
+    "title": "Fulfilment hangs",
+    "service": "fulfilment",
+    "fault": { "mode": "stuck", "share": 1 },
+    "what": "The worker is up, healthy, and does nothing. There is no error to find.",
+    "look": "Only a metric tells: fulfilment.backlog climbs.",
+    "page": "/metrics?metric=fulfilment.backlog&agg=max"
+  },
+  {
+    "id": "sign-in-down",
+    "title": "Sign-in is down",
+    "service": "accounts",
+    "fault": { "mode": "outage", "share": 1 },
+    "what": "Members cannot sign in. Guests still buy.",
+    "look": "account.sign-in is red. orders.placed by tier: only guests are left.",
+    "page": "/features/account.sign-in"
+  },
+  {
+    "id": "slow-cart",
+    "title": "Carts are slow, sometimes",
+    "service": "cart",
+    "fault": { "mode": "slow", "share": 0.3 },
+    "what": "One cart request in three drags. The median looks fine.",
+    "look": "cart: p95 is far above p50. Only the slow requests are kept.",
+    "page": "/features/cart"
+  }
+]

@@ -3,5 +3,6 @@ kind: Kustomization
 resources:
   - namespace.yaml
   - postgres.yaml
+  - cache.yaml
   - shop.yaml
   - featuretrace-agent.yaml

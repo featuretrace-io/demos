@@ -1,12 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { HealthController } from '@featuretrace/sdk';
-import { CatalogClient } from './orders/catalog.client';
-import { InventoryClient } from './orders/inventory.client';
+import { Cache } from '@shop/kit';
 import { Order } from './orders/order.entity';
 import { OrdersController } from './orders/orders.controller';
 import { OrdersService } from './orders/orders.service';
-import { PaymentsClient } from './orders/payments.client';
+import { ShopClient } from './orders/shop.client';
+import { ReportsController } from './reports/reports.controller';
 
 @Module({
   imports: [
@@ -18,7 +18,7 @@ import { PaymentsClient } from './orders/payments.client';
     }),
     TypeOrmModule.forFeature([Order]),
   ],
-  controllers: [HealthController, OrdersController],
-  providers: [OrdersService, CatalogClient, InventoryClient, PaymentsClient],
+  controllers: [HealthController, OrdersController, ReportsController],
+  providers: [OrdersService, ShopClient, Cache],
 })
 export class AppModule {}

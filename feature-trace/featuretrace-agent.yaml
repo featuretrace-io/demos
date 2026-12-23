@@ -1,22 +1,72 @@
-# FeatureTrace Agent config for the demo (mounted into the featuretrace-agent container).
-# Container logs in, FeatureTrace out.
+# FeatureTrace Agent config for the demo (mounted into the featuretrace-agent
+# container). k8s/featuretrace-agent.yaml has the same rules.
 #
-# Browsing is most of the traffic and is sampled. Checkout is the feature the
-# shop sells, so every one of its requests is kept. Errors and slow requests
-# are kept whatever the feature, which is what makes a payment outage or a
-# slow search show up while the catalog noise does not.
+# Browsing is most of the traffic and is sampled. Checkout is what the shop
+# lives on, so every one of its requests is kept. Errors and slow requests are
+# kept whatever the feature, which is what makes a payment outage or a slow
+# search show up while the catalog noise does not.
+
+# ── What it collects ─────────────────────────────────────────────────
+#
+#   spans, metrics   OTLP over HTTP (4318) from the Node and Go services
+#   spans, metrics,  OTLP over gRPC (4317) from nginx and the Python services
+#   logs
+#   logs             the containers labelled featuretrace.io/enabled=true
+#   metrics          the two Prometheus endpoints below
 
 docker:
-  enabled: true # tails every container labelled featuretrace.io/enabled=true
+  enabled: true
   scan_interval: 2s
+
+metrics:
+  scrape:
+    - job: postgres
+      targets: ["postgres-exporter:9187"]
+    - job: valkey
+      targets: ["cache-exporter:9121"]
 
 # featuretrace.endpoint and api_key come from .env through docker-compose.yaml
 # (FEATURETRACE_AGENT_ENDPOINT, FEATURETRACE_AGENT_API_KEY).
 
+# ── Features ─────────────────────────────────────────────────────────
+#
+# The services name their feature in code (@Feature('checkout')), and one of
+# them in its environment (recommendations-api). The agent copies the trace's
+# feature onto the records that name none, such as nginx's. These rules are
+# for traces where nobody did.
+features:
+  rules:
+    # A job on a clock, in code that was never changed for FeatureTrace.
+    - name: restock-job
+      feature: restock
+      match: { job.name: restock }
+    # Requests that died at the door: the service that knows the feature is
+    # down, and never saw them.
+    - name: checkout-route
+      feature: checkout
+      match: { service.name: storefront, http.method: POST, http.route: /api/orders }
+    - name: orders-route
+      feature: orders
+      match: { service.name: storefront, http.route: /api/orders }
+    - name: cart-route
+      feature: cart
+      match: { service.name: storefront, http.route: /api/cart }
+    - name: catalog-route
+      feature: catalog
+      match: { service.name: storefront, http.route: /api/books }
+    - name: account-route
+      feature: account
+      match: { service.name: storefront, http.route: /api/sessions }
+
+# ── What it keeps ────────────────────────────────────────────────────
+#
+# Until the workspace has a policy of its own (Cut noise on the dashboard):
+# that one replaces these rules while it exists.
+
+# How long a trace with no finish mark is held. The SDKs send the mark, so
+# most traces are decided a second after their request.
 decision_wait: 30s
 
-# What the agent keeps until the workspace has a policy of its own (Cut noise
-# on the dashboard): that one replaces these rules while it exists.
 policies:
   - name: errors
     type: error
@@ -27,6 +77,11 @@ policies:
     type: attribute
     key: featuretrace.feature
     values: ["checkout"]
+  # Everything a gold reader does, whatever the feature. Any attribute works.
+  - name: gold-readers
+    type: attribute
+    key: customer.tier
+    values: ["gold"]
   - name: rest
     type: sample
     rate: 0.05

@@ -3,3 +3,5 @@
 __pycache__/
 go.work
 go.work.sum
+# What ./demo builds.
+scripts/.bin/

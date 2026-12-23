@@ -34,10 +34,12 @@ cat >"$dst" <<ENV
 FEATURETRACE_TENANT=northline
 FEATURETRACE_API_KEY=$key
 FEATURETRACE_ENDPOINT=northline${suffix:-.ingest.localhost}:${port:-80}
+FEATURETRACE_DASHBOARD_URL=http://dashboard.localhost:${port:-80}/northline
 ENV
 # Traefik already holds 8080: the shop moves to 8081.
 if [[ "${port:-80}" == 8080 ]]; then
   echo "DEMO_SHOP_PORT=8081" >>"$dst"
-  echo "FeatureTrace uses port 8080: the shop is on http://localhost:8081 (BASE=http://localhost:8081 for scripts/)."
+  echo "FeatureTrace uses port 8080: the shop is on http://localhost:8081."
 fi
 echo "wrote $dst (tenant northline, endpoint northline${suffix:-.ingest.localhost}:${port:-80})"
+echo "For ./demo verify, add a read key: FEATURETRACE_READ_KEY=ftr_... (dashboard, Settings, Read keys)."
